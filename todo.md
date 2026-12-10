@@ -1,5 +1,7 @@
 # todo — Ocelot planning and build tracker
 
+<!-- where we left off: interrupted: read(scripts/hooks/pre-commit) read(rustfmt.toml) read(scripts/setup-git-hooks.sh) read(crates/ocelot_gui/src/shell.rs) grep(^name "eframe"|"winit"|"glow"|"wgpu") -->
+
 Completed work:
 
 - Phase 0: Rust workspace, pre-commit hooks, CI, security scanning.
@@ -23,3 +25,12 @@ Remaining / deferred:
 - Live diagnostics / completions from a real language server (stubbed until a server is installed/configured).
 
 Next user-decided step: continue with anything else.
+
+- [~] Prepare the briefing for this request:
+
+## Build cross-platform installers
+
+- [x] Create packaging crate with Linux .deb/.rpm/AppImage, Windows NSIS, macOS .app/.dmg scripts
+- [x] Add platform assets (desktop, plist, icons, NSIS script, bundle structure)
+- [x] Wire package job into .gitlab-ci.yml and release workflow
+- [x] Build and test Linux installer locally

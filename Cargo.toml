@@ -5,7 +5,7 @@ members = [
     "crates/ocelot_lsp",
     "crates/ocelot_extension_host",
     "crates/ocelot_ai",
-    "crates/ocelot_editor",
+    "crates/ocelot_editor", "crates/ocelot_packaging",
 ]
 resolver = "2"
 

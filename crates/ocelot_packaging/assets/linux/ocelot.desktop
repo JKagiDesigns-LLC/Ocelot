@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Ocelot
+GenericName=Code Editor
+Comment=A fast, native code editor
+Exec=ocelot %F
+Icon=ocelot
+Type=Application
+Categories=Development;IDE;TextEditor;
+Terminal=false
+MimeType=text/plain;text/x-source;
+StartupNotify=true

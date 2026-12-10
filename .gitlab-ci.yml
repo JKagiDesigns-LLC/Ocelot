@@ -11,6 +11,7 @@
 #   Settings > CI/CD > Runners, or remove these jobs.
 stages:
   - test
+  - package
   - deploy
 
 .format-lint-test: &rust_common
@@ -65,23 +66,40 @@ test-windows:
     - cargo test --all-targets
   allow_failure: true
 
-# Shared-runner macOS job (best-effort). Same notes as test-windows.
-test-macos:
-  stage: test
-  tags:
-    - saas-macos-medium-m1
-  before_script:
-    - rustup target add x86_64-apple-darwin
-    - rustup target add aarch64-apple-darwin
-  script:
-    - cargo test --all-targets
-  allow_failure: true
+  # Shared-runner macOS job (best-effort). Same notes as test-windows.
+  test-macos:
+    stage: test
+    tags:
+      - saas-macos-medium-m1
+    before_script:
+      - rustup target add x86_64-apple-darwin
+      - rustup target add aarch64-apple-darwin
+    script:
+      - cargo test --all-targets
+    allow_failure: true
 
-# Mirror to GitHub: every push to the default branch and every release tag is
-# pushed on to github.com/JKagiDesigns-LLC/Ocelot. Non-forced, so a diverged
-# GitHub repo fails loudly instead of being overwritten. GITHUB_MIRROR_TOKEN is
-# a masked + protected CI/CD variable (Settings > CI/CD > Variables).
-github-mirror:
+  package-linux:
+    stage: package
+    image: rust:1-bookworm
+    needs: [format, lint, test, security]
+    script:
+      - cargo build --release --bin ocelot_editor
+      - cargo build --release --bin ocelot_packaging
+      - cargo run --release --bin ocelot_packaging -- --target x86_64-unknown-linux-gnu
+    artifacts:
+      paths:
+        - dist/ocelot-*.tar.gz
+        - dist/ocelot-*.deb
+      expire_in: 30 days
+    rules:
+      - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+
+  # Mirror to GitHub: every push to the default branch and every release tag is
+  # pushed on to github.com/JKagiDesigns-LLC/Ocelot. Non-forced, so a diverged
+  # GitHub repo fails loudly instead of being overwritten. GITHUB_MIRROR_TOKEN is
+  # a masked + protected CI/CD variable (Settings > CI/CD > Variables).
+  github-mirror:
   stage: deploy
   image: alpine:3.20
   needs: [format, lint, test, security]

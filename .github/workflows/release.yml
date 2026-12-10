@@ -34,24 +34,33 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - name: Build release binary
+      - name: Build release binaries
         run: cargo build --release --bin ocelot_editor --target ${{ matrix.target }}
-        - name: Package (Unix)
-          if: matrix.os != 'windows-latest'
-          run: |
-            mkdir -p dist/ocelot
-            cp target/${{ matrix.target }}/release/ocelot_editor dist/ocelot/ocelot
-            cp -r website dist/ocelot/
-            cp LICENSE CONTRIBUTING.md dist/ocelot/ 2>/dev/null || true
-            cd dist
-            tar -czf ${{ matrix.archive }} ocelot
-        - name: Package (Windows)
-          if: matrix.os == 'windows-latest'
-          run: |
-            New-Item -ItemType Directory -Force -Path dist/ocelot
-            Copy-Item target/${{ matrix.target }}/release/ocelot_editor.exe dist/ocelot/ocelot.exe
-            Copy-Item -Recurse website dist/ocelot/
-            Copy-Item LICENSE, CONTRIBUTING.md dist/ocelot/ -ErrorAction SilentlyContinue
+      - name: Build packager
+        run: cargo build --release --bin ocelot_packaging
+      - name: Package with installer (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          mkdir -p dist
+          cargo run --release --bin ocelot_packaging -- --target ${{ matrix.target }} --binary-dir target/${{ matrix.target }}/release --out-dir dist
+          cp dist/ocelot-*.tar.gz dist/${{ matrix.archive }}
+          cp dist/ocelot-*.deb dist/ocelot-linux-x64.deb || true
+      - name: Package (Unix)
+        if: matrix.os == 'macos-latest'
+        run: |
+          mkdir -p dist/ocelot
+          cp target/${{ matrix.target }}/release/ocelot_editor dist/ocelot/ocelot
+          cp -r website dist/ocelot/
+          cp LICENSE CONTRIBUTING.md dist/ocelot/ 2>/dev/null || true
+          cd dist
+          tar -czf ${{ matrix.archive }} ocelot
+      - name: Package (Windows)
+        if: matrix.os == 'windows-latest'
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/ocelot
+          Copy-Item target/${{ matrix.target }}/release/ocelot_editor.exe dist/ocelot/ocelot.exe
+          Copy-Item -Recurse website dist/ocelot/
+          Copy-Item LICENSE, CONTRIBUTING.md dist/ocelot/ -ErrorAction SilentlyContinue
           Compress-Archive -Path dist/ocelot -DestinationPath dist/${{ matrix.archive }}
       - name: Upload artifact
         uses: actions/upload-artifact@v4
