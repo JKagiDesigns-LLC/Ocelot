@@ -62,13 +62,18 @@ impl OcelotApp {
                     }
                 });
                 ui.menu_button("Preferences", |ui| {
-                    if ui.button("Theme: dark").clicked() {
-                        self.settings.theme = "dark".to_string();
-                        self.apply_theme(ui.ctx());
-                    }
-                    if ui.button("Theme: light").clicked() {
-                        self.settings.theme = "light".to_string();
-                        self.apply_theme(ui.ctx());
+                    let mut theme_ids: Vec<String> =
+                        self.theme_registry.ids().into_iter().cloned().collect();
+                    theme_ids.sort();
+                    for id in &theme_ids {
+                        let selected = self.settings.theme == *id;
+                        if ui
+                            .selectable_label(selected, format!("Theme: {id}"))
+                            .clicked()
+                        {
+                            self.settings.theme = id.clone();
+                            self.apply_theme(ui.ctx());
+                        }
                     }
                     ui.separator();
                     if ui.button("Keymap: vscode").clicked() {

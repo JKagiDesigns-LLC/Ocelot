@@ -1,25 +1,25 @@
 # todo — Ocelot planning and build tracker
 
-<!-- hexiel: updated 2026-12-10 11:27 -->
+<!-- where we left off: bash(cargo fmt --all -- --check && cargo clippy --all-targets -- ) — edit(todo.md) starting -->
+     Phase 2 themes: 100+ built-in themes in crates/ocelot_core/src/theme.rs and the
+     Preferences menu in crates/ocelot_gui/src/app.rs now renders dynamically from
+     theme_registry.ids() (sorted) instead of two hardcoded buttons. -->
+<!-- hexiel: updated 2026-12-10 11:59 -->
 
-Where we left off:
-
-Phases 0, 1, and 2 are complete and pushed (`main` @ 9721a3a).
-
-- Phase 0: repo, Rust toolchain, PolyForm Noncommercial license, GitLab→GitHub
-  mirror pipeline (via `GITHUB_MIRROR_TOKEN`), pre-commit hooks with tests/lint/
-  format/security, static marketing website.
-- Phase 1: rope text buffer, JSON-RPC LSP client/transport, `Client` lifecycle,
-  egui/eframe GUI shell.
-- Phase 2: theme engine (dark/light/high-contrast), keymap engine with VSCode
-  and VIM bindings, TOML settings persistence, live theme/keymap switching in
-  the GUI.
-
-Remaining work:
-
-- Phase 2 follow-up: generate the remaining ~97 built-in themes to reach 100.
-- Phase 3: extension host and marketplace scaffolding.
-- Phase 4: built-in AI assistant.
-- Phase 5: website marketplace and support ticketing integration.
-
-Next actionable step depends on the user.
+- [x] Prepare the briefing for this request:
+- [x] 1. Add first batch of ~32 built-in themes
+- [x] 2. Add second batch of ~32 built-in themes
+- [x] 3. Add final batch of ~33 built-in themes
+- [x] 4. Make GUI theme menu dynamic
+- [~] 5. Commit themes milestone
+- [x] 6. Scaffold vscode.* extension API shim
+- [x] 7. Implement .ocx archive importer
+- [~] 8. Implement marketplace registry client
+- [ ] 9. Implement sandboxed child-process extension host
+- [ ] 10. Wire Phase 3 together, update todo.md, final gate
+- [x] You are carrying out ONE step of an approved plan. Do only this step.
+- [x] Add ureq dependency to ocelot_extension_host
+- [x] Implement marketplace.rs (Registry, search/fetch_manifest/download, JSON parsing)
+- [x] Update lib.rs doc comment
+- [x] Run fmt, clippy, cargo test -p ocelot_extension_host
+- [x] That did not work: the same python call was repeated 5 times without getting an…
