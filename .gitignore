@@ -20,3 +20,4 @@ node_modules/
 .hexiel/
 support_api/venv/
 support_api/support.db
+dist/

@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build release binaries
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: ocelot-linux-x64.tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: ocelot-windows-x64.zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: ocelot-macos-arm64.tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            archive: ocelot-macos-x64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build release binary
+        run: cargo build --release --bin ocelot_editor --target ${{ matrix.target }}
+      - name: Package (Unix)
+        if: matrix.os != 'windows-latest'
+        run: |
+          mkdir -p dist/ocelot
+          cp target/${{ matrix.target }}/release/ocelot_editor dist/ocelot/ocelot
+          cp -r website dist/ocelot/
+          cp LICENSE CONTRIBUTING.md README.md dist/ocelot/ 2>/dev/null || true
+          cd dist
+          tar -czf ${{ matrix.archive }} ocelot
+      - name: Package (Windows)
+        if: matrix.os == 'windows-latest'
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/ocelot
+          Copy-Item target/${{ matrix.target }}/release/ocelot_editor.exe dist/ocelot/ocelot.exe
+          Copy-Item -Recurse website dist/ocelot/
+          Copy-Item LICENSE, CONTRIBUTING.md, README.md dist/ocelot/ -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist/ocelot -DestinationPath dist/${{ matrix.archive }}
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: dist/${{ matrix.archive }}

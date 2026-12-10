@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- hexiel: updated 2026-12-10 12:52 -->
+<!-- hexiel: updated 2026-12-10 12:55 -->
 
 Completed phases:
 
@@ -36,3 +36,11 @@ Next step per user direction.
 - [x] Verify website pages render and commit/push
 - [ ] Add GitLab CI Windows/macOS runners (deferred — depends on runner availability)
 - [ ] Build release artifacts for Linux/Windows/macOS
+
+## Ocelot release artifacts: cross-platform binary builds
+
+- [x] Add GitHub Actions release workflow for Linux/Windows/macOS binaries
+- [x] Build and test Linux release binary locally
+- [x] Add release packaging (zip/tar) and artifact upload
+- [x] Update website download links to reference release artifacts
+- [ ] Commit and push release workflow
