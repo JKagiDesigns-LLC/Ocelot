@@ -1,14 +1,14 @@
 # todo — Prepare the briefing for this request:
-<!-- hexiel: updated 2026-12-10 10:48 -->
+<!-- hexiel: updated 2026-12-10 10:54 -->
 
-<!-- where we left off: done: Here is the plan we prepared, with the research behind it. Language decision: Rust (not Python) I picked **Rust** for Ocelot. The full reasoning is in `docs/planning/architecture-decision.md`, but the -->
+<!-- where we left off: bash(git diff todo.md | head -40) — read(/mnt/storage/code/Public/Applications/hexiel/.gitlab-ci.yml) done: Here is the plan we prepared, with the research behind it. Language decision: Rust (not Python) I picked **Rust** for Ocelot. -->
   stage: test
   image: rust:1-bookworm
   before_sc) — Cleaning up the security job the multi-fallback shell line is fragile: -->
 
 This document serves) — bash(mkdir -p docs/planning) web_search(5) running step Wire pre-commit checks into GitLab pipeline -->
 
-- [ ] Prepare the briefing for this request:
+- [x] Prepare the briefing for this request:
 
 - [x] 1. Write VSCode/competitor feature research doc
 - [x] 2. Write Rust-vs-Python architecture decision record
@@ -30,5 +30,14 @@ This document serves) — bash(mkdir -p docs/planning) web_search(5) running ste
 - [x] Wire rustfmt/clippy configs and placeholder lib/main files
 - [x] Install local pre-commit hooks and validate they run
 - [x] Run first quality gate end-to-end (fmt, lint, test, security) and commit
-- [ ] Push Phase 0 to GitHub mirror via GitLab or direct git push
-- [ ] Update website to reference the known license and contributing guide
+- [x] Push Phase 0 to GitHub mirror via GitLab or direct git push
+- [x] Update website to reference the known license and contributing guide
+- [~] ok make sure you update my neovim setup and vscode for using rust too in case I…
+
+## Ocelot Phase 0 follow-up: editor config, mirror variable, and Phase 1 start
+
+- [x] Add Rust support to Neovim config (LSP, formatter, lint, keybindings)
+- [ ] Add Rust support to VSCode settings/extensions recommendations
+- [ ] Copy GitHub mirror variable approach from hexiel (GITHUB_MIRROR_TOKEN, HTTPS URL) into Ocelot pipeline
+- [ ] Commit these setup changes and push
+- [ ] Begin Phase 1: text buffer + LSP scaffolding
