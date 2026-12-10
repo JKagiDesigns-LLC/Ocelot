@@ -5,6 +5,7 @@ pub mod keymap;
 pub mod settings;
 pub mod syntax;
 pub mod theme;
+pub mod workspace;
 
 pub use buffer::{Buffer, Position, Range, TextEdit};
 pub use keymap::{
@@ -13,3 +14,4 @@ pub use keymap::{
 pub use settings::{EditorSettings, KeyBindingOverride, SettingsError};
 pub use syntax::{highlight_text_for_path, HighlightKind, HighlightSpan, Highlighter};
 pub use theme::{ThemeColors, ThemeRegistry};
+pub use workspace::{WorkspaceEntry, WorkspaceError, WorkspaceTree};

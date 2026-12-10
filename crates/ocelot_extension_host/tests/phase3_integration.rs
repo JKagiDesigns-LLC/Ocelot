@@ -22,7 +22,9 @@ imported_at = "2026-01-01T00:00:00Z"
 /// A worker that answers the first JSON-RPC request then exits; like a real
 /// extension it receives its id through `OCELOT_EXTENSION_ID`.
 fn worker_script() -> &'static str {
-    "printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"pong\"}\\n'; exit 0"
+    // Read the request first so the host's pipe is still open when we reply;
+    // otherwise a slow writer may see BrokenPipe on CI runners.
+    "read line; printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"pong\"}\\n'; exit 0"
 }
 
 #[test]

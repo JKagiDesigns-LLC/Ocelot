@@ -8,6 +8,8 @@ use ocelot_core::{
 };
 
 use crate::ai_worker::AiWorker;
+use crate::lsp_worker::LspWorker;
+use crate::tree_panel::TreePanel;
 
 /// Top-level Ocelot application state.
 pub struct OcelotApp {
@@ -25,6 +27,9 @@ pub struct OcelotApp {
     ai_suggestion: String,
     ai_pending: bool,
     file_path: Option<std::path::PathBuf>,
+    workspace_root: Option<std::path::PathBuf>,
+    tree_panel: TreePanel,
+    lsp_worker: LspWorker,
 }
 
 impl Default for OcelotApp {
@@ -53,6 +58,9 @@ impl OcelotApp {
             ai_suggestion: String::new(),
             ai_pending: false,
             file_path: None,
+            workspace_root: None,
+            tree_panel: TreePanel::new(),
+            lsp_worker: LspWorker::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -65,6 +73,25 @@ impl OcelotApp {
 
     pub fn router_mut(&mut self) -> &mut AiRouter {
         &mut self.ai_router
+    }
+
+    fn load_file(&mut self, path: &std::path::Path) {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            self.buffer = Buffer::new(text.clone());
+            self.file_path = Some(path.to_path_buf());
+            self.status = format!("Opened {}", path.display());
+            if let Some(root) = self.workspace_root.clone() {
+                let lang_id = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                self.lsp_worker
+                    .did_open(root, path.to_path_buf(), lang_id, text);
+            }
+        } else {
+            self.status = "Failed to read file".to_string();
+        }
     }
 
     pub fn extension_host(&self) -> &ocelot_extension_host::ExtensionHost {
@@ -86,7 +113,13 @@ impl OcelotApp {
             } else {
                 self.ai_suggestion = result.text;
                 self.ai_pending = false;
-                self.status = format!("AI completion ready ({}", self.ai_suggestion.len());
+                self.status = format!("AI completion ready ({} chars)", self.ai_suggestion.len());
+            }
+        }
+
+        for result in self.lsp_worker.poll_results() {
+            if let Some(err) = result.error {
+                self.status = format!("LSP {} error: {}", result.method, err);
             }
         }
 
@@ -97,33 +130,34 @@ impl OcelotApp {
                         self.buffer = Buffer::new("");
                         self.status = "New file".to_string();
                     }
-                    if ui.button("Open").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_file() {
-                            if let Ok(text) = std::fs::read_to_string(&path) {
-                                self.buffer = Buffer::new(text);
-                                self.file_path = Some(path);
-                                self.status = "File opened".to_string();
-                            } else {
-                                self.status = "Failed to read file".to_string();
-                            }
-                        }
-                    }
-                    if ui.button("Save").clicked() {
-                        if let Some(path) = &self.file_path {
-                            if let Err(e) = std::fs::write(path, self.buffer.text()) {
-                                self.status = format!("Failed to save: {e}");
-                            } else {
-                                self.status = format!("Saved {}", path.display());
-                            }
-                        } else if let Some(path) = rfd::FileDialog::new().save_file() {
-                            if let Err(e) = std::fs::write(&path, self.buffer.text()) {
-                                self.status = format!("Failed to save: {e}");
-                            } else {
-                                self.file_path = Some(path);
-                                self.status = "Saved".to_string();
-                            }
-                        }
-                    }
+                      if ui.button("Open").clicked() {
+                          if let Some(path) = rfd::FileDialog::new().pick_file() {
+                              self.load_file(&path);
+                          }
+                      }
+                      if ui.button("Open Folder").clicked() {
+                          self.tree_panel.open_folder();
+                          if let Some(root) = self.tree_panel.tree.root().map(|p| p.to_path_buf()) {
+                              self.workspace_root = Some(root);
+                              self.status = "Workspace opened".to_string();
+                          }
+                      }
+                      if ui.button("Save").clicked() {
+                          if let Some(path) = &self.file_path {
+                              if let Err(e) = std::fs::write(path, self.buffer.text()) {
+                                  self.status = format!("Failed to save: {e}");
+                              } else {
+                                  self.status = format!("Saved {}", path.display());
+                              }
+                          } else if let Some(path) = rfd::FileDialog::new().save_file() {
+                              if let Err(e) = std::fs::write(&path, self.buffer.text()) {
+                                  self.status = format!("Failed to save: {e}");
+                              } else {
+                                  self.file_path = Some(path);
+                                  self.status = "Saved".to_string();
+                              }
+                          }
+                      }
                     if ui.button("Save settings").clicked() {
                         if let Some(path) = EditorSettings::user_file() {
                             match self.settings.save(&path) {
@@ -217,6 +251,14 @@ impl OcelotApp {
                         }
                     }
                 });
+            });
+        }
+
+        if self.workspace_root.is_some() {
+            egui::SidePanel::left("project_tree").show_inside(ui, |ui| {
+                if let Some(path) = self.tree_panel.show_inside(ui) {
+                    self.load_file(&path);
+                }
             });
         }
 

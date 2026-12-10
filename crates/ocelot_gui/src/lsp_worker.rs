@@ -1,0 +1,148 @@
+//! Async LSP worker for the GUI.
+//!
+//! Mirrors [`AiWorker`]: owns a Tokio runtime and exposes synchronous methods
+//! that the egui UI thread can call to send `textDocument/didOpen` and
+//! `textDocument/didChange` notifications to any running language server.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+
+use ocelot_lsp::ServerManager;
+
+/// Simplified outcome of an LSP operation.
+#[derive(Clone, Debug)]
+pub struct LspResult {
+    pub method: String,
+    pub error: Option<String>,
+}
+
+/// Background worker that owns a Tokio runtime for LSP clients.
+pub struct LspWorker {
+    _runtime: tokio::runtime::Runtime,
+    request_tx: Sender<LspRequest>,
+    response_rx: Receiver<LspResult>,
+}
+
+#[derive(Clone, Debug)]
+enum LspRequest {
+    DidOpen {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        language_id: String,
+        text: String,
+    },
+    DidChange {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        text: String,
+    },
+}
+
+impl LspWorker {
+    /// Start the worker with the default language-server registry.
+    pub fn new() -> Self {
+        let manager = Arc::new(ServerManager::with_defaults());
+        let (request_tx, request_rx) = channel::<LspRequest>();
+        let (response_tx, response_rx) = channel::<LspResult>();
+        let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+        let rt_handle = runtime.handle().clone();
+        std::thread::spawn(move || {
+            rt_handle.block_on(async {
+                while let Ok(req) = request_rx.recv() {
+                    let response_tx = response_tx.clone();
+                    let manager = Arc::clone(&manager);
+                    tokio::spawn(async move {
+                        let (method, result) = match req {
+                            LspRequest::DidOpen {
+                                workspace_root,
+                                file_path,
+                                language_id,
+                                text,
+                            } => {
+                                let method = "textDocument/didOpen".to_string();
+                                let params = serde_json::json!({
+                                    "textDocument": {
+                                        "uri": format!("file://{}", file_path.display()),
+                                        "languageId": language_id,
+                                        "version": 1,
+                                        "text": text,
+                                    }
+                                });
+                                let res = manager
+                                    .notify(&workspace_root, &file_path, &method, params)
+                                    .await;
+                                (method, res)
+                            }
+                            LspRequest::DidChange {
+                                workspace_root,
+                                file_path,
+                                text,
+                            } => {
+                                let method = "textDocument/didChange".to_string();
+                                let params = serde_json::json!({
+                                    "textDocument": {
+                                        "uri": format!("file://{}", file_path.display()),
+                                        "version": 2,
+                                    },
+                                    "contentChanges": [{ "text": text }]
+                                });
+                                let res = manager
+                                    .notify(&workspace_root, &file_path, &method, params)
+                                    .await;
+                                (method, res)
+                            }
+                        };
+                        let error = result.err().map(|e| e.to_string());
+                        let _ = response_tx.send(LspResult { method, error });
+                    });
+                }
+            });
+        });
+        Self {
+            _runtime: runtime,
+            request_tx,
+            response_rx,
+        }
+    }
+
+    /// Notify the language server that a file was opened.
+    pub fn did_open(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        language_id: String,
+        text: String,
+    ) {
+        let _ = self.request_tx.send(LspRequest::DidOpen {
+            workspace_root,
+            file_path,
+            language_id,
+            text,
+        });
+    }
+
+    /// Notify the language server that a file changed.
+    pub fn did_change(&self, workspace_root: PathBuf, file_path: PathBuf, text: String) {
+        let _ = self.request_tx.send(LspRequest::DidChange {
+            workspace_root,
+            file_path,
+            text,
+        });
+    }
+
+    /// Poll for any LSP operation results (non-blocking).
+    pub fn poll_results(&self) -> Vec<LspResult> {
+        let mut out = Vec::new();
+        while let Ok(r) = self.response_rx.try_recv() {
+            out.push(r);
+        }
+        out
+    }
+}
+
+impl Default for LspWorker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
