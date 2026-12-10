@@ -1,5 +1,5 @@
 # todo — Prepare the briefing for this request:
-<!-- hexiel: updated 2026-12-10 11:12 -->
+<!-- hexiel: updated 2026-12-10 11:14 -->
 
 <!-- where we left off: done: All todo steps are complete. Summary of this batch: **Neovim** `rust-analyzer`, rustfmt, clippy on save, rust treesitter, rust conform formatting configured in `~/.config/nvim/lua/plugins/lsp.lua`, -->
 
@@ -36,7 +36,7 @@
 - [x] Commit and push the end-to-end transport tests
 - [x] Research and select egui crate version compatible with Rust 1.80
 - [x] Add ocelot_gui dependencies and minimal event loop window
-- [ ] Create central panel with mock tab bar and status bar
+- [x] Create central panel with mock tab bar and status bar
 - [x] Integrate ocelot_core buffer display read-only view
 - [x] Add smoke test that opens and closes window headlessly or via mock context
 - [ ] Commit and push GUI scaffolding
@@ -47,7 +47,7 @@ GUI scaffolding
 ## Ocelot Phase 2: themes and keybindings engine
 
 - [ ] Design theme format and build 100 built-in themes generator/validator
-- [ ] Implement theme engine with live switching and light/dark/high-contrast variants
+- [x] Implement theme engine with live switching and light/dark/high-contrast variants
 - [ ] Implement keybinding engine with chord support and context/when-clauses
 - [ ] Add VIM mode module (normal/insert/visual, motions, registers)
 - [ ] Add VSCode keymap as default with import of keybindings.json
