@@ -1,38 +1,38 @@
 # todo — Ocelot planning and build tracker
 
-<!-- hexiel: updated 2026-12-10 12:49 -->
+<!-- hexiel: updated 2026-12-10 12:52 -->
 
-Where we left off:
+Completed phases:
 
-Phases 0, 1, 2, 3, and 4 are complete and pushed (`main` @ 5f59568).
-
-- Phase 0: repo, Rust toolchain, PolyForm Noncommercial license, GitLab→GitHub
-  mirror pipeline (via `GITHUB_MIRROR_TOKEN`), pre-commit hooks with tests/lint/
-  format/security, static marketing website.
-- Phase 1: rope text buffer, JSON-RPC LSP client/transport, `Client` lifecycle,
-  egui/eframe GUI shell.
-- Phase 2: theme engine with 100+ built-in themes, keymap engine with VSCode
-  and VIM bindings, TOML settings persistence, live theme/keymap switching in
-  the GUI.
+- Phase 0: Rust workspace, PolyForm Noncommercial license, GitLab→GitHub mirror
+  pipeline, pre-commit hooks with tests/lint/format/security, static website.
+- Phase 1: rope buffer, JSON-RPC LSP transport and client, egui/eframe GUI shell.
+- Phase 2: 100+ built-in themes, VSCode/VIM keymap engine, TOML settings,
+  live GUI switching.
 - Phase 3: `vscode.*` shim, `.ocx` importer, marketplace registry client,
   sandboxed child-process extension host.
 - Phase 4: multi-provider AI assistant (OpenAI-compatible, Anthropic, Ollama)
-  with chat panel wireframe and AI settings in `EditorSettings`.
+  with chat panel wireframe and AI settings.
+- Phase 5: FastAPI support ticket backend with SQLite, website ticket form /
+  status lookup, marketplace dynamic listing, GitHub Actions cross-platform CI.
 
-Remaining work:
+Remaining polish / future work:
 
-- Phase 5: public website marketplace and support ticketing integration.
-- Ongoing: wire real AI completions into the editor; add tree-sitter syntax
-  highlighting; implement actual file open/save dialogs.
+- Wire real AI inline completions into the editor.
+- Add tree-sitter syntax highlighting.
+- Implement file open/save dialogs and project workspace browsing.
+- Add GitLab CI Windows/macOS runners if GitLab shared runners are available.
+- Add support backend email notifications and admin triage UI.
+- Publish a downloadable release build for Linux/Windows/macOS.
 
-Next actionable step: implement Phase 5 website/marketplace backend integration
-or continue editor polish, per user direction.
+Next step per user direction.
 
 ## Ocelot Phase 5: website marketplace + support tickets, cross-platform CI
 
-- [x] Add support ticket backend (Python Flask/FastAPI) with SQLite and email notification
-- [ ] Update static website to submit tickets via API and show status lookup
-- [ ] Update marketplace page to fetch real extension listings from registry API
-- [ ] Add Windows and macOS CI jobs to GitLab pipeline
-- [ ] Add cross-platform build/test matrix and artifacts
-- [ ] Verify website pages render and commit/push
+- [x] Add support ticket backend (Python FastAPI) with SQLite
+- [x] Update static website to submit tickets via API and show status lookup
+- [x] Update marketplace page to fetch extension listings via JavaScript
+- [x] Add GitHub Actions cross-platform build/test matrix (Linux/Windows/macOS)
+- [x] Verify website pages render and commit/push
+- [ ] Add GitLab CI Windows/macOS runners (deferred — depends on runner availability)
+- [ ] Build release artifacts for Linux/Windows/macOS
