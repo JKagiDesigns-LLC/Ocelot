@@ -1,10 +1,10 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: bash(cargo fmt --all -- --check && cargo clippy --all-targets -- ) — edit(todo.md) starting -->
+<!-- where we left off: done: Step complete. Updated the `todo.md` "Where we left off" block (replacing stale script fragments) to note built-in themes and the dynamic `theme_registry.ids()` menu in `crates/ocelot_gui/src/app.rs`. -->
      Phase 2 themes: 100+ built-in themes in crates/ocelot_core/src/theme.rs and the
      Preferences menu in crates/ocelot_gui/src/app.rs now renders dynamically from
      theme_registry.ids() (sorted) instead of two hardcoded buttons. -->
-<!-- hexiel: updated 2026-12-10 11:59 -->
+<!-- hexiel: updated 2026-12-10 12:00 -->
 
 - [x] Prepare the briefing for this request:
 - [x] 1. Add first batch of ~32 built-in themes

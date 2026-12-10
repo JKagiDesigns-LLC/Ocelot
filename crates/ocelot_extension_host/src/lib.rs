@@ -1,14 +1,20 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Ocelot extension host (Phase 3 scaffold).
+//!
+//! The extension host runs out-of-process from the GUI so a blocking or
+//! crashing extension cannot freeze the editor (see
+//! `docs/planning/architecture-decision.md`). This crate will contain:
+//!
+//! - [`vscode_api`] — the `vscode.*` compatibility shim surface
+//!   (commands, workspace, languages, windows, `TextDocument`),
+//! - [`sandbox`] — child-process isolation for extension code,
+//! - [`ocx`] — the first-party `.ocx` package manifest/importer
+//!   ([`ocx::import`] reads a `.vsix` archive and returns a validated
+//!   [`ocx::ExtensionManifest`]),
+//! - [`marketplace`] — registry client ([`marketplace::Registry`] with
+//!   `search` / `fetch_manifest` / `download` against a configurable base
+//!   URL).
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub mod marketplace;
+pub mod ocx;
+pub mod sandbox;
+pub mod vscode_api;
