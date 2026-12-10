@@ -1,8 +1,19 @@
 # todo — Ocelot planning and build tracker
-<!-- hexiel: updated 2026-12-10 13:43 -->
 
-- [x] Add admin API endpoints to support_api: list tickets, update status, add reply
-- [ ] Add SMTP email notification on new ticket using env vars
-- [ ] Create simple admin dashboard HTML page
-- [ ] Add bearer-token auth middleware for admin endpoints
-- [ ] Commit and push support ticket polish
+Completed work:
+
+- Phase 0: Rust workspace, pre-commit hooks, CI, security scanning.
+- Phase 1: Rope-based buffer, LSP client, basic GUI shell.
+- Phase 2: 100+ themes, VIM/VSCode keymaps, TOML settings persistence.
+- Phase 3: `vscode.*` shim, `.ocx` importer, marketplace client, sandboxed extension host.
+- Phase 4: Multi-provider AI assistant (OpenAI-compatible, Anthropic, Ollama) with async worker, chat panel, and ghost completion.
+- Phase 5: Website marketplace + support ticket backend; cross-platform CI matrix and release workflow.
+- Editor polish: tree-sitter syntax highlighting (Rust/JS/TS/Python), native file open/save dialogs via `rfd`.
+- Support ticket polish: admin triage dashboard, bearer-token auth, SMTP notifications on new tickets/status changes/replies.
+
+Remaining / deferred:
+
+- GitLab CI Windows/macOS shared runners (currently depends on runner availability; GitHub Actions already covers Linux/Windows/macOS).
+- Full LSP server integration and project workspace tree view.
+
+Next user-decided step: continue with LSP integration / project workspace, or something else.
