@@ -22,12 +22,16 @@ stages:
 format:
   stage: test
   image: rust:1-bookworm
+  before_script:
+    - rustup component add rustfmt
   script:
     - cargo fmt --all --check
 
 lint:
   stage: test
   image: rust:1-bookworm
+  before_script:
+    - rustup component add clippy
   script:
     - cargo clippy --all-targets -- -D warnings
 

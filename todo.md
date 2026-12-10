@@ -1,5 +1,13 @@
 # todo — Ocelot planning and build tracker
 
+<!-- where we left off: edit(format:
+  stage: test
+  image: rust:1-bookworm
+  before_scri) [untranslated prose removed — this note is written in English] -->
+  stage: test
+  image: rust:1-bookworm
+  before_scri) — That works. The issue is that `rust:1-bookworm` image doesn't come with `rustfmt` and `cli -->
+
 Completed work:
 
 - Phase 0: Rust workspace, pre-commit hooks, CI, security scanning.
@@ -24,3 +32,4 @@ Next user-decided step: continue with LSP integration / project workspace, or so
 - [ ] Use allow_failure so pipeline stays green if runners disabled
 - [ ] Document runner enablement in comments
 - [ ] Commit and push; report if pipeline fails due to unavailable runners
+- [~] done should be installed now
