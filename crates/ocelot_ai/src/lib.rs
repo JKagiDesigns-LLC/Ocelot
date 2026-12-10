@@ -1,14 +1,11 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Built-in AI assistant for Ocelot.
+//!
+//! Supports multiple providers (OpenAI-compatible, Anthropic, Ollama) behind a
+//! single async interface. The UI crate will call into this layer for ghost
+//! completions and chat panel responses.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod provider;
+pub mod types;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use provider::{AiError, AiProvider, AiProviderKind, AiRouter};
+pub use types::{ChatMessage, ChatRole, CompletionRequest, CompletionResponse, FinishReason};

@@ -58,6 +58,15 @@ pub struct EditorSettings {
     pub keymap: String,
     #[serde(default)]
     pub keybindings: Vec<KeyBindingOverride>,
+    /// Active AI provider: "openai", "anthropic", or "ollama".
+    pub ai_provider: String,
+    /// Base URL / endpoint for the selected AI provider.
+    pub ai_endpoint: String,
+    /// API key for cloud providers. Stored in user settings only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_api_key: Option<String>,
+    /// Model identifier for the selected provider.
+    pub ai_model: String,
 }
 
 impl Default for EditorSettings {
@@ -69,6 +78,10 @@ impl Default for EditorSettings {
             theme: "dark".to_string(),
             keymap: "vscode".to_string(),
             keybindings: Vec::new(),
+            ai_provider: "ollama".to_string(),
+            ai_endpoint: "http://localhost:11434".to_string(),
+            ai_api_key: None,
+            ai_model: "llama3.2".to_string(),
         }
     }
 }

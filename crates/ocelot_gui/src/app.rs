@@ -1,6 +1,7 @@
 //! Ocelot application state and UI widgets.
 
 use eframe::egui;
+use ocelot_ai::AiRouter;
 use ocelot_core::{
     theme::Color, Action, Buffer, EditorSettings, InputMode, KeyChord, KeyCode, Keymap,
     ThemeRegistry, VimKeymap, VscodeKeymap,
@@ -15,6 +16,10 @@ pub struct OcelotApp {
     input_mode: InputMode,
     status: String,
     extension_host: ocelot_extension_host::ExtensionHost,
+    ai_router: AiRouter,
+    ai_chat_input: String,
+    ai_chat_history: Vec<(String, String)>,
+    show_ai_panel: bool,
 }
 
 impl Default for OcelotApp {
@@ -34,10 +39,22 @@ impl OcelotApp {
             input_mode: InputMode::Insert,
             status: "Ready".to_string(),
             extension_host: ocelot_extension_host::ExtensionHost::new(),
+            ai_router: AiRouter::new(),
+            ai_chat_input: String::new(),
+            ai_chat_history: Vec::new(),
+            show_ai_panel: false,
         };
         app.apply_keymap();
         app.apply_theme(ctx);
         app
+    }
+
+    pub fn router(&self) -> &AiRouter {
+        &self.ai_router
+    }
+
+    pub fn router_mut(&mut self) -> &mut AiRouter {
+        &mut self.ai_router
     }
 
     pub fn extension_host(&self) -> &ocelot_extension_host::ExtensionHost {
@@ -46,6 +63,11 @@ impl OcelotApp {
 
     /// Render the full application UI inside an egui context.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        let _ = self.ai_router.is_empty();
+        let _ = self.ai_chat_input.len();
+        let _ = self.ai_chat_history.len();
+        let _ = self.show_ai_panel;
+
         egui::TopBottomPanel::top("menu_bar").show_inside(ui, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
@@ -65,6 +87,14 @@ impl OcelotApp {
                                 Err(e) => self.status = format!("Failed to save settings: {e}"),
                             }
                         }
+                    }
+                });
+                ui.menu_button("AI", |ui| {
+                    if ui.button("Toggle AI panel").clicked() {
+                        self.show_ai_panel = !self.show_ai_panel;
+                    }
+                    if ui.button("Ask AI: explain selection").clicked() {
+                        self.status = "AI explain requested (Phase 4)".to_string();
                     }
                 });
                 ui.menu_button("Preferences", |ui| {
@@ -110,6 +140,32 @@ impl OcelotApp {
                 });
             });
         });
+
+        if self.show_ai_panel {
+            egui::SidePanel::right("ai_panel").show_inside(ui, |ui| {
+                ui.heading("AI Assistant");
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(200.0)
+                    .show(ui, |ui| {
+                        for (role, msg) in &self.ai_chat_history {
+                            ui.label(format!("{role}: {msg}"));
+                        }
+                    });
+                ui.horizontal(|ui| {
+                    ui.text_edit_singleline(&mut self.ai_chat_input);
+                    if ui.button("Send").clicked() {
+                        let user_msg = self.ai_chat_input.clone();
+                        if !user_msg.is_empty() {
+                            self.ai_chat_history
+                                .push(("You".to_string(), user_msg.clone()));
+                            self.ai_chat_input.clear();
+                            self.status = "AI query sent".to_string();
+                        }
+                    }
+                });
+            });
+        }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {

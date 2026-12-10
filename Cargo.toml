@@ -14,8 +14,6 @@ version = "0.1.0"
 edition = "2021"
 license = "PolyForm-Noncommercial-1.0.0"
 rust-version = "1.80"
-
-[workspace.dependencies]
 # Core dependencies will be added per-phase; keep the workspace manifest minimal
 # for now so the initial quality gates run cleanly.
 

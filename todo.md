@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: bash(git status --short && git diff --stat) — Gate passed overall; verifying the new integration tests specifically ran: -->
+<!-- where we left off: plan finished -->
 s = open('todo.md').read()
 s = s.replace('tests) — Re-adding the timestamp stamp I dropped, then running the full quality gate: -->
 import re, io
@@ -12,7 +12,7 @@ s = open(p).re) — The harness keeps rewriting `todo.md`'s comment between my c
      client (marketplace.rs: search/fetch_manifest/download over a swappable transport),
      wired together in lib.rs (pub modules + re-exports) with an integration test in
      tests/phase3_integration.rs. -->
-<!-- hexiel: updated 2026-12-10 12:30 -->
+<!-- hexiel: updated 2026-12-10 12:35 -->
 <!-- Phase 2 themes: 100+ built-in themes in crates/ocelot_core/src/theme.rs and the
      Preferences menu in crates/ocelot_gui/src/app.rs now renders dynamically from
      theme_registry.ids() (sorted) instead of two hardcoded buttons. -->
@@ -36,3 +36,13 @@ s = open(p).re) — The harness keeps rewriting `todo.md`'s comment between my c
 - [x] Run fmt, clippy, cargo test -p ocelot_extension_host
 - [x] That did not work: the same python call was repeated 5 times without getting an…
 - [x] That did not work: 6 tool calls in a row failed — the turn stopped here. State…
+
+## Ocelot Phase 4: built-in AI assistant scaffolding
+
+- [x] Define AI provider abstraction and request/response types in ocelot_ai
+- [x] Implement OpenAI-compatible provider (chat completions endpoint)
+- [x] Implement Anthropic provider
+- [x] Implement local/Ollama provider
+- [ ] Add inline ghost completion and chat panel wireframes to GUI
+- [ ] Add settings keys for AI endpoints/API keys
+- [ ] Commit and push Phase 4 scaffolding
