@@ -1,0 +1,122 @@
+[
+  {
+    "id": "esbenp.prettier-vscode",
+    "name": "Prettier - Code formatter",
+    "publisher": "esbenp",
+    "description": "Code formatter using Prettier, the opinionated code formatter for JavaScript, CSS, JSON, Markdown, YAML and more.",
+    "category": "Formatting",
+    "installs": 47000000,
+    "version": "11.0.0",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode"
+  },
+  {
+    "id": "dbaeumer.vscode-eslint",
+    "name": "ESLint",
+    "publisher": "dbaeumer",
+    "description": "Integrates ESLint JavaScript into VS Code. Lint your JavaScript and TypeScript code on the fly.",
+    "category": "Linters",
+    "installs": 37000000,
+    "version": "3.0.10",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint"
+  },
+  {
+    "id": "ms-python.python",
+    "name": "Python",
+    "publisher": "ms-python",
+    "description": "Python language support with IntelliSense, linting, debugging, unit testing, and Jupyter notebook support.",
+    "category": "Programming Languages",
+    "installs": 140000000,
+    "version": "2025.0.0",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=ms-python.python"
+  },
+  {
+    "id": "rust-lang.rust-analyzer",
+    "name": "rust-analyzer",
+    "publisher": "rust-lang",
+    "description": "Rust language support: code completion, go-to-definition, type inference, live diagnostics and more via rust-analyzer.",
+    "category": "Programming Languages",
+    "installs": 9000000,
+    "version": "0.4.2400",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer"
+  },
+  {
+    "id": "golang.go",
+    "name": "Go",
+    "publisher": "golang",
+    "description": "Rich Go language support: IntelliSense, debugging, testing, linting, and gopls integration for the Go toolchain.",
+    "category": "Programming Languages",
+    "installs": 14000000,
+    "version": "0.46.1",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=golang.go"
+  },
+  {
+    "id": "svelte.svelte-vscode",
+    "name": "Svelte for VS Code",
+    "publisher": "svelte",
+    "description": "Language support for Svelte templates: syntax highlighting, IntelliSense, diagnostics and formatting for .svelte files.",
+    "category": "Programming Languages",
+    "installs": 4000000,
+    "version": "109.5.0",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode"
+  },
+  {
+    "id": "prisma.prisma",
+    "name": "Prisma",
+    "publisher": "prisma",
+    "description": "Syntax highlighting, formatting, autocomplete, hover and linting for Prisma schema files and Prisma Client queries.",
+    "category": "Programming Languages",
+    "installs": 5000000,
+    "version": "6.16.0",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=prisma.prisma"
+  },
+  {
+    "id": "ms-vscode.vscode-typescript-next",
+    "name": "JavaScript and TypeScript Nightly",
+    "publisher": "ms-vscode",
+    "description": "Runs the in-repository TypeScript next build against your workspace so you can test upcoming TypeScript features early.",
+    "category": "Programming Languages",
+    "installs": 3000000,
+    "version": "5.9.20250611",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=ms-vscode.vscode-typescript-next"
+  },
+  {
+    "id": "bradlc.vscode-tailwindcss",
+    "name": "Tailwind CSS IntelliSense",
+    "publisher": "bradlc",
+    "description": "Intelligent autocompletion, syntax highlighting, and linting for Tailwind CSS classes in HTML, JSX, PHP, Pug and more.",
+    "category": "Linters",
+    "installs": 17000000,
+    "version": "4.1.0",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=bradlc.vscode-tailwindcss"
+  },
+  {
+    "id": "eamodio.gitlens",
+    "name": "GitLens — Git supercharged",
+    "publisher": "eamodio",
+    "description": "Supercharges the built-in Git capabilities: blame annotations, history, line-level insights, and rich repository exploration.",
+    "category": "Source Control",
+    "installs": 34000000,
+    "version": "16.3.0",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=eamodio.gitlens"
+  },
+  {
+    "id": "streetsidesoftware.code-spell-checker",
+    "name": "Code Spell Checker",
+    "publisher": "streetsidesoftware",
+    "description": "A lightweight spell checker for source code that catches common typos in identifiers, strings, comments and docs.",
+    "category": "Linters",
+    "installs": 14000000,
+    "version": "4.0.21",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=streetsidesoftware.code-spell-checker"
+  },
+  {
+    "id": "usernamehw.errorlens",
+    "name": "Error Lens",
+    "publisher": "usernamehw",
+    "description": "Makes language diagnostics (errors, warnings, info) stand out boldly inline in the editor and in the status bar.",
+    "category": "Linters",
+    "installs": 5000000,
+    "version": "3.24.0",
+    "homepageUrl": "https://marketplace.visualstudio.com/items?itemName=usernamehw.errorlens"
+  }
+]
