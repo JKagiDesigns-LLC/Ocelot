@@ -1,13 +1,5 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: edit(format:
-  stage: test
-  image: rust:1-bookworm
-  before_scri) [untranslated prose removed — this note is written in English] -->
-  stage: test
-  image: rust:1-bookworm
-  before_scri) — That works. The issue is that `rust:1-bookworm` image doesn't come with `rustfmt` and `cli -->
-
 Completed work:
 
 - Phase 0: Rust workspace, pre-commit hooks, CI, security scanning.
@@ -18,18 +10,11 @@ Completed work:
 - Phase 5: Website marketplace + support ticket backend; cross-platform CI matrix and release workflow.
 - Editor polish: tree-sitter syntax highlighting (Rust/JS/TS/Python), native file open/save dialogs via `rfd`.
 - Support ticket polish: admin triage dashboard, bearer-token auth, SMTP notifications on new tickets/status changes/replies.
+- GitLab CI: added shared-runner Windows and macOS test jobs with `allow_failure: true`, fixed missing rustfmt/clippy in Linux jobs.
 
 Remaining / deferred:
 
-- GitLab CI Windows/macOS shared runners (currently depends on runner availability; GitHub Actions already covers Linux/Windows/macOS).
 - Full LSP server integration and project workspace tree view.
+- Wait for GitLab shared runners to confirm Windows/macOS jobs execute (currently pending/running; Linux jobs fixed).
 
 Next user-decided step: continue with LSP integration / project workspace, or something else.
-
-## GitLab cross-platform shared runners for Windows and macOS
-
-- [ ] Add Windows and macOS test jobs to .gitlab-ci.yml using shared runner tags
-- [ ] Use allow_failure so pipeline stays green if runners disabled
-- [ ] Document runner enablement in comments
-- [ ] Commit and push; report if pipeline fails due to unavailable runners
-- [~] done should be installed now
