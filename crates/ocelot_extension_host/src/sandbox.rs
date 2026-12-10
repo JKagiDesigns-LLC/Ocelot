@@ -384,22 +384,57 @@ mod tests {
         HostProcess::new(program, args.iter().copied())
     }
 
+    /// Return a long-running dummy process for tests on any platform.
+    #[cfg(test)]
+    fn dummy_long_running() -> (&'static str, Vec<String>) {
+        #[cfg(windows)]
+        return (
+            "powershell",
+            vec![
+                "-Command".to_string(),
+                "Start-Sleep -Seconds 10".to_string(),
+            ],
+        );
+        #[cfg(not(windows))]
+        return ("sleep", vec!["10".to_string()]);
+    }
+
+    /// Return a simple echo process for tests on any platform.
+    #[cfg(test)]
+    fn dummy_echo() -> (&'static str, Vec<String>) {
+        #[cfg(windows)]
+        return (
+            "powershell",
+            vec!["-Command".to_string(), "$input".to_string()],
+        );
+        #[cfg(not(windows))]
+        return ("cat", vec![]);
+    }
+
+    /// Return a process that exits immediately with code 0.
+    #[cfg(test)]
+    fn dummy_noop() -> (&'static str, Vec<String>) {
+        #[cfg(windows)]
+        return ("cmd", vec!["/C".to_string(), "exit 0".to_string()]);
+        #[cfg(not(windows))]
+        return ("true", vec![]);
+    }
+
     #[test]
     fn test_spawn_and_stop() {
-        // Use 'sleep' as a dummy long-running process
-        let mut sandbox =
-            Sandbox::spawn("sleep", vec!["10".to_string()]).expect("should spawn sleep");
+        let (bin, args) = dummy_long_running();
+        let mut sandbox = Sandbox::spawn(bin, args).expect("should spawn dummy process");
 
         assert!(sandbox.stop().is_ok());
     }
 
     #[test]
     fn test_pipe_communication() {
-        // Use 'cat' to echo back whatever we send
-        let mut sandbox =
-            Sandbox::spawn::<&str, Vec<&str>>("cat", vec![]).expect("should spawn cat");
+        let (bin, args) = dummy_echo();
+        let mut sandbox = Sandbox::spawn(bin, args).expect("should spawn dummy echo");
 
-        let msg = b"hello ocelot";
+        let msg = b"hello ocelot
+";
         sandbox.send(msg).expect("should send");
 
         let mut buf = vec![0u8; msg.len()];
@@ -411,9 +446,8 @@ mod tests {
 
     #[test]
     fn test_process_exit() {
-        // Use 'true' which exits immediately with 0
-        let mut sandbox =
-            Sandbox::spawn::<&str, Vec<&str>>("true", vec![]).expect("should spawn true");
+        let (bin, args) = dummy_noop();
+        let mut sandbox = Sandbox::spawn(bin, args).expect("should spawn dummy noop");
 
         let code = sandbox.wait().expect("should wait");
         assert_eq!(code, 0);

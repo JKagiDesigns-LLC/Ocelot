@@ -27,3 +27,12 @@ Remaining work:
 
 Next actionable step: implement Phase 5 website/marketplace backend integration
 or continue editor polish, per user direction.
+
+## Ocelot Phase 5: website marketplace + support tickets, cross-platform CI
+
+- [ ] Add support ticket backend (Python Flask/FastAPI) with SQLite and email notification
+- [ ] Update static website to submit tickets via API and show status lookup
+- [ ] Update marketplace page to fetch real extension listings from registry API
+- [ ] Add Windows and macOS CI jobs to GitLab pipeline
+- [ ] Add cross-platform build/test matrix and artifacts
+- [ ] Verify website pages render and commit/push
