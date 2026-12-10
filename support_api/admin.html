@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Admin — Ocelot Support</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        font-family: system-ui, sans-serif;
+        background: #0d1117;
+        color: #c9d1d9;
+        max-width: 900px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      h1 {
+        color: #58a6ff;
+      }
+      .token {
+        width: 100%;
+        margin-bottom: 1rem;
+      }
+      .ticket {
+        border: 1px solid #30363d;
+        border-radius: 6px;
+        padding: 1rem;
+        margin-bottom: 1rem;
+      }
+      .ticket h3 {
+        margin: 0 0 0.5rem;
+      }
+      .meta {
+        color: #8b949e;
+        font-size: 0.85rem;
+      }
+      textarea,
+      input,
+      select,
+      button {
+        font: inherit;
+      }
+      textarea {
+        width: 100%;
+        min-height: 80px;
+        background: #161b22;
+        color: inherit;
+        border: 1px solid #30363d;
+        border-radius: 4px;
+      }
+      button {
+        margin-top: 0.5rem;
+        padding: 0.4rem 0.8rem;
+        background: #238636;
+        color: white;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .reply {
+        margin-left: 1rem;
+        padding: 0.5rem;
+        border-left: 2px solid #30363d;
+      }
+      .error {
+        color: #f85149;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Support ticket triage</h1>
+    <input
+      id="token"
+      class="token"
+      type="password"
+      placeholder="Admin bearer token"
+    />
+    <button onclick="loadTickets()">Load tickets</button>
+    <div id="tickets"></div>
+
+    <script>
+      const API_BASE = "http://localhost:8000";
+
+      async function loadTickets() {
+        const token = document.getElementById("token").value;
+        const container = document.getElementById("tickets");
+        container.innerHTML = "Loading...";
+        try {
+          const res = await fetch(`${API_BASE}/api/admin/tickets`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const tickets = await res.json();
+          container.innerHTML = "";
+          for (const t of tickets) {
+            const div = document.createElement("div");
+            div.className = "ticket";
+            div.innerHTML = `
+              <h3>${escapeHtml(t.subject)} <span class="meta">${t.id}</span></h3>
+              <div class="meta">${escapeHtml(t.name)} &lt;${escapeHtml(t.email)}&gt; · ${t.category} · status: <strong>${t.status}</strong> · ${t.created_at}</div>
+              <p>${escapeHtml(t.description)}</p>
+              <div class="replies">${(t.replies || [])
+                .map(
+                  (r) =>
+                    `<div class="reply"><strong>${escapeHtml(r.author)}</strong> · ${r.created_at}<br/>${escapeHtml(r.body)}</div>`
+                )
+                .join("")}</div>
+              <select id="status-${t.id}">
+                <option value="open" ${t.status === "open" ? "selected" : ""}>open</option>
+                <option value="investigating" ${t.status === "investigating" ? "selected" : ""}>investigating</option>
+                <option value="resolved" ${t.status === "resolved" ? "selected" : ""}>resolved</option>
+                <option value="closed" ${t.status === "closed" ? "selected" : ""}>closed</option>
+              </select>
+              <button onclick="updateStatus('${t.id}')">Update status</button>
+              <br/>
+              <textarea id="reply-${t.id}" placeholder="Write a reply..."></textarea><br/>
+              <button onclick="addReply('${t.id}')">Send reply</button>
+            `;
+            container.appendChild(div);
+          }
+        } catch (e) {
+          container.innerHTML = `<div class="error">${escapeHtml(e.message)}</div>`;
+        }
+      }
+
+      async function updateStatus(id) {
+        const token = document.getElementById("token").value;
+        const status = document.getElementById(`status-${id}`).value;
+        const res = await fetch(`${API_BASE}/api/admin/tickets/${id}/status`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ status }),
+        });
+        if (!res.ok) return alert("Failed to update status");
+        loadTickets();
+      }
+
+      async function addReply(id) {
+        const token = document.getElementById("token").value;
+        const body = document.getElementById(`reply-${id}`).value;
+        const res = await fetch(`${API_BASE}/api/admin/tickets/${id}/reply`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ author: "Support", body }),
+        });
+        if (!res.ok) return alert("Failed to add reply");
+        loadTickets();
+      }
+
+      function escapeHtml(s) {
+        return s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+    </script>
+  </body>
+</html>
