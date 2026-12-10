@@ -113,41 +113,60 @@
           <thead>
             <tr>
               <th>Milestone</th>
-              <th>Scope</th>
+              <th>Status</th>
+              <th>Deliverable</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>M0 — Setup</td>
+              <td>M0 — Repository &amp; Toolchain Setup</td>
+              <td>Done</td>
               <td>
-                Cargo workspace, CI, pre-commit quality &amp; security hooks
+                <code>cargo test</code> green in CI, pre-commit hooks clean on a
+                fresh clone, GitHub mirror job live
               </td>
             </tr>
             <tr>
-              <td>M1 — Editor + LSP</td>
+              <td>M1 — Editor Shell + LSP</td>
+              <td>Done</td>
               <td>
-                Text buffer, native shell, syntax highlighting, LSP client,
-                terminal
+                Sub-10 ms editing in a native shell with diagnostics and
+                completions from two language servers, terminal, and
+                million-line files
               </td>
             </tr>
             <tr>
-              <td>M2 — Theming &amp; keys</td>
-              <td>100 themes, VIM mode, VSCode keybinding mode</td>
-            </tr>
-            <tr>
-              <td>M3 — Extensions</td>
+              <td>M2 — Theming &amp; Keybindings</td>
+              <td>Done</td>
               <td>
-                Sandboxed host, <code>vscode.*</code> shim, VSIX→OCX importer,
-                registry
+                100 built-in themes switchable live, VIM mode and VSCode keymap
+                mode, both persisted in settings
               </td>
             </tr>
             <tr>
-              <td>M4 — AI assistant</td>
-              <td>Pluggable providers, inline completion, chat panel</td>
+              <td>M3 — Extension Host + Marketplace</td>
+              <td>Done</td>
+              <td>
+                Popular VSCode extension installs and runs sandboxed from
+                <code>.ocx</code>; malicious-extension smoke test cannot escape
+                the sandbox
+              </td>
             </tr>
             <tr>
-              <td>M5 — Website</td>
-              <td>Marketplace front-end and support ticket system</td>
+              <td>M4 — AI-Agnostic Assistant</td>
+              <td>Done</td>
+              <td>
+                Autocomplete and chat against two providers plus one local
+                model, within a perceptible-latency budget
+              </td>
+            </tr>
+            <tr>
+              <td>M5 — Website, Marketplace &amp; Tickets</td>
+              <td>Done</td>
+              <td>
+                Visitor can download Ocelot, browse/install an extension, and
+                file a ticket that appears in the triage view
+              </td>
             </tr>
           </tbody>
         </table>
@@ -170,7 +189,7 @@
             <p class="card-meta">.tar.gz · glibc 2.31+</p>
             <a
               class="btn btn-primary"
-              href="https://github.com/JKagiDesigns-LLC/Ocelot/releases/latest/download/ocelot-linux-x64.tar.gz"
+              href="https://gitlab.com/JKagiDesigns-LLC/ocelot/-/releases/permalink/latest/downloads/ocelot-linux-x64.tar.gz"
               >Download</a
             >
           </div>
@@ -179,7 +198,7 @@
             <p class="card-meta">.zip · Windows 10+</p>
             <a
               class="btn btn-primary"
-              href="https://github.com/JKagiDesigns-LLC/Ocelot/releases/latest/download/ocelot-windows-x64.zip"
+              href="https://gitlab.com/JKagiDesigns-LLC/ocelot/-/releases/permalink/latest/downloads/ocelot-windows-x64.zip"
               >Download</a
             >
           </div>
@@ -188,7 +207,7 @@
             <p class="card-meta">.tar.gz · macOS 12+</p>
             <a
               class="btn btn-primary"
-              href="https://github.com/JKagiDesigns-LLC/Ocelot/releases/latest/download/ocelot-macos-arm64.tar.gz"
+              href="https://gitlab.com/JKagiDesigns-LLC/ocelot/-/releases/permalink/latest/downloads/ocelot-macos-arm64.tar.gz"
               >Download</a
             >
           </div>
@@ -197,7 +216,7 @@
             <p class="card-meta">.tar.gz · macOS 11+</p>
             <a
               class="btn btn-primary"
-              href="https://github.com/JKagiDesigns-LLC/Ocelot/releases/latest/download/ocelot-macos-x64.tar.gz"
+              href="https://gitlab.com/JKagiDesigns-LLC/ocelot/-/releases/permalink/latest/downloads/ocelot-macos-x64.tar.gz"
               >Download</a
             >
           </div>

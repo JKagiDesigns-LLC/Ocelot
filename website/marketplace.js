@@ -1,4 +1,5 @@
-const API_BASE = "http://127.0.0.1:8000";
+// Use a static registry file instead of an API endpoint
+const REGISTRY_PATH = "extensions.json";
 
 function renderExtensions(extensions) {
   const grid = document.getElementById("extension-grid");
@@ -7,11 +8,11 @@ function renderExtensions(extensions) {
   grid.innerHTML = "";
   if (extensions.length === 0) {
     grid.innerHTML = `
-      <div class="card placeholder">
-        <div class="card-meta">No results</div>
-        <h3>No extensions found</h3>
-        <p>Try a different search term, or publish the first one.</p>
-      </div>`;
+        <div class="card placeholder">
+          <div class="card-meta">No results</div>
+          <h3>No extensions found</h3>
+          <p>Try a different search term, or publish the first one.</p>
+        </div>`;
     return;
   }
 
@@ -19,17 +20,18 @@ function renderExtensions(extensions) {
     const card = document.createElement("div");
     card.className = "card";
     card.innerHTML = `
-      <div class="card-meta">${ext.category || "Extension"} · ${ext.version || "0.0.0"} · ${ext.installs || 0} installs</div>
-      <h3>${ext.name || "Untitled"}</h3>
-      <p>${ext.description || ""}</p>
-    `;
+        <div class="card-meta">${ext.category || "Extension"} · ${ext.version || "0.0.0"} · ${ext.installs || 0} installs</div>
+        <h3>${ext.name || "Untitled"}</h3>
+        <p>${ext.description || ""}</p>
+        <a href="${ext.homepageUrl}" target="_blank" class="btn btn-secondary" style="margin-top: 10px; display: inline-block;">View Source</a>
+      `;
     grid.appendChild(card);
   }
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    const res = await fetch(`${API_BASE}/api/extensions`);
+    const res = await fetch(REGISTRY_PATH);
     if (!res.ok) throw new Error(`registry returned ${res.status}`);
     const extensions = await res.json();
     renderExtensions(extensions);

@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: interrupted: read(scripts/hooks/pre-commit) read(rustfmt.toml) read(scripts/setup-git-hooks.sh) read(crates/ocelot_gui/src/shell.rs) grep(^name "eframe"|"winit"|"glow"|"wgpu") -->
+<!-- where we left off: done: Rewrote the roadmap table in `website/index.html:112-177`: replaced the old 2-column "Milestone/Scope" placeholder with a 3-column Milestone Status Deliverable table using the real M0–M5 titles from -->
 
 Completed work:
 
@@ -37,5 +37,20 @@ Next user-decided step: continue with anything else.
 
 ## Deploy Ocelot website and publish jkd-website apps update
 
-- [ ] Deploy Ocelot website to ocelot-ide.com via Hostinger FTPS
-- [ ] Build and deploy jkd-website with Ocelot added to apps list
+- [x] Deploy Ocelot website to ocelot-ide.com via Hostinger FTPS
+- [x] Build and deploy jkd-website with Ocelot added to apps list
+
+- [ ] 1. Create the Ocelot logo SVG asset set
+- [ ] 2. Give the app the logo and visual character
+- [ ] 3. Put the real logo into packaging and the .desktop entry
+- [ ] 4. Brand the website with the new logo
+- [ ] 5. Add the logo to GitHub and GitLab READMEs
+- [ ] 6. Build and install the app on this laptop
+- [ ] 7. Deploy the branded website to ocelot-ide.com
+
+- [x] 1. Fix the broken download links
+- [x] 2. Replace the placeholder roadmap with real milestones
+- [x] 3. Build the static extension registry data file
+- [x] 4. Rewire the website marketplace to the static registry
+- [ ] 5. Deploy the fixed site and verify links live
+- [x] You are carrying out ONE step of an approved plan. Do only this step.
