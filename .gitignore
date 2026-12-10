@@ -1,0 +1,20 @@
+# Rust build artifacts
+/target/
+
+# Python
+__pycache__/
+*.pyc
+
+# Node (website tooling, if ever added)
+node_modules/
+
+# Editors
+*.swp
+.vscode/
+
+# Local secrets / config
+.env
+*.pem
+
+# Local agent/tooling state
+.hexiel/

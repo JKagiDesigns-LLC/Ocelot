@@ -1,0 +1,394 @@
+/* Ocelot website — VSCode-like dark theme */
+
+:root {
+  --bg: #1e1e1e;
+  --bg-alt: #252526;
+  --bg-panel: #2d2d30;
+  --border: #3c3c3c;
+  --text: #cccccc;
+  --text-dim: #858585;
+  --accent: #007acc;
+  --accent-hover: #1177bb;
+  --success: #4ec9b0;
+  --warning: #dcdcaa;
+  --danger: #f14c4c;
+  --font: "Segoe UI", "Ubuntu", "Oxygen-Sans", "Helvetica Neue", sans-serif;
+  --mono: "Cascadia Code", "Fira Code", "Consolas", "Menlo", monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+}
+
+code {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 0.9em;
+}
+
+pre {
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 16px;
+  overflow-x: auto;
+}
+
+pre code {
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+/* Header / navigation */
+
+.site-header {
+  background: var(--bg-alt);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.site-header .inner {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 56px;
+}
+
+.logo {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.logo:hover {
+  text-decoration: none;
+}
+
+.logo span {
+  color: var(--accent);
+}
+
+.site-nav {
+  display: flex;
+  gap: 24px;
+}
+
+.site-nav a {
+  color: var(--text);
+  font-size: 0.95rem;
+  padding: 4px 0;
+  border-bottom: 2px solid transparent;
+}
+
+.site-nav a:hover,
+.site-nav a.active {
+  color: #fff;
+  text-decoration: none;
+  border-bottom-color: var(--accent);
+}
+
+/* Layout */
+
+main {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+}
+
+.section {
+  margin-bottom: 48px;
+}
+
+.section h2 {
+  color: #fff;
+  font-size: 1.6rem;
+  margin-bottom: 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.section h3 {
+  color: var(--success);
+  font-size: 1.15rem;
+  margin: 24px 0 8px;
+}
+
+p {
+  margin-bottom: 12px;
+}
+
+ul.feature-list {
+  list-style: none;
+}
+
+ul.feature-list li {
+  padding: 6px 0 6px 24px;
+  position: relative;
+}
+
+ul.feature-list li::before {
+  content: "\2713";
+  color: var(--success);
+  position: absolute;
+  left: 0;
+}
+
+/* Hero */
+
+.hero {
+  text-align: center;
+  padding: 56px 0 48px;
+  background: linear-gradient(180deg, var(--bg-alt) 0%, var(--bg) 100%);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-bottom: 48px;
+}
+
+.hero h1 {
+  color: #fff;
+  font-size: 2.4rem;
+  margin-bottom: 12px;
+}
+
+.hero p.tagline {
+  color: var(--text-dim);
+  font-size: 1.15rem;
+  max-width: 640px;
+  margin: 0 auto 24px;
+}
+
+.hero .cta-row {
+  display: flex;
+  gap: 16px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* Buttons */
+
+.btn {
+  display: inline-block;
+  padding: 10px 24px;
+  border-radius: 3px;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.btn:hover {
+  text-decoration: none;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+  color: #fff;
+}
+
+.btn-secondary {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.btn-secondary:hover {
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* Cards grid */
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 20px;
+}
+
+.card {
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 20px;
+}
+
+.card h3 {
+  color: #fff;
+  margin-top: 0;
+}
+
+.card p {
+  color: var(--text);
+  font-size: 0.95rem;
+}
+
+.card .card-meta {
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  margin-bottom: 8px;
+}
+
+/* Tables */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 16px 0;
+  font-size: 0.95rem;
+}
+
+th,
+td {
+  border: 1px solid var(--border);
+  padding: 10px 12px;
+  text-align: left;
+}
+
+th {
+  background: var(--bg-alt);
+  color: #fff;
+}
+
+tr:nth-child(even) td {
+  background: var(--bg-panel);
+}
+
+/* Forms */
+
+.form {
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 28px;
+  max-width: 720px;
+}
+
+.form .field {
+  margin-bottom: 20px;
+}
+
+.form label {
+  display: block;
+  color: #fff;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.form .hint {
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  margin-bottom: 6px;
+}
+
+.form input[type="text"],
+.form input[type="email"],
+.form select,
+.form textarea {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 10px;
+  font-family: var(--font);
+  font-size: 1rem;
+}
+
+.form input:focus,
+.form select:focus,
+.form textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.form textarea {
+  min-height: 160px;
+  resize: vertical;
+}
+
+.form .field-row {
+  display: flex;
+  gap: 16px;
+}
+
+.form .field-row .field {
+  flex: 1;
+}
+
+.callout {
+  background: var(--bg-panel);
+  border-left: 3px solid var(--accent);
+  padding: 12px 16px;
+  border-radius: 0 4px 4px 0;
+  margin: 16px 0;
+  font-size: 0.95rem;
+}
+
+.callout strong {
+  color: #fff;
+}
+
+/* Footer */
+
+.site-footer {
+  background: var(--bg-alt);
+  border-top: 1px solid var(--border);
+  padding: 28px 24px;
+}
+
+.site-footer .inner {
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+
+.site-footer nav {
+  display: flex;
+  gap: 20px;
+}

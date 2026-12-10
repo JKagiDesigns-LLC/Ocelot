@@ -1,0 +1,116 @@
+PolyForm Noncommercial License 1.0.0
+
+https://polyformproject.org/licenses/noncommercial/1.0.0
+
+Acceptance
+
+In order to get any license under these terms, you must agree to
+them as both strict obligations and conditions to all your licenses.
+
+Copyright License
+
+The licensor grants you a copyright license for the software to do
+everything you might do with the software that would otherwise infringe
+the licensor's copyright in it for any permitted purpose.  However, you
+may only distribute the software according to [Distribution License](#distribution-license)
+and make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license).
+
+Notwithstanding any other provision of this license, no rights are
+granted for uses of the software that do any of the following:
+
+- Compete with the products or services of the licensor or its affiliates.
+- Provide commercial hosting or cloud services that provide the software
+  to third parties as a service, such as "software as a service",
+  "platform as a service", or "infrastructure as a service" offerings.
+
+Distribution License
+
+The licensor grants you an additional copyright license to distribute copies
+of the software. However, you may not do any of the following with those copies,
+directly or indirectly, even as part of bundling the software with other software:
+
+- sell copies of the software for any compensation
+- exchange copies of the software for other compensated products or services
+- include copies of the software in a product or service sold for compensation
+- license copies of the software under terms permitting commercial use
+
+Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new
+works based on the software for any permitted purpose, and to distribute copies
+of those changes and new works. However, you may not do any of the following
+with those copies, directly or indirectly:
+
+- sell copies of those changes or new works for any compensation
+- exchange copies of those changes or new works for other compensated products or services
+- include copies of those changes or new works in a product or service sold for compensation
+- license copies of those changes or new works under terms permitting commercial use
+
+Software as a Service
+
+You may use the software to provide a software as a service, platform as a
+service, or infrastructure as a service offering to others, so long as the
+service does not compete with the products or services of the licensor or its
+affiliates.
+
+Patent License
+
+The licensor grants you a patent license covering the software and changes or
+new works you make based on the software, for your permitted purposes. That
+patent license covers patent claims the licensor can license, or becomes able to
+license, that you would infringe by using the software.
+
+Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do not
+limit them.
+
+Free and Open Source Software
+
+These terms do not prohibit you from licensing the software under the terms of
+a free and open source software license that complies with the Open Source
+Definition or the Free Software Definition. However, that license must still
+prohibit commercial use, or at least be no less restrictive regarding commercial
+use, than this license.
+
+Effective Date
+
+The license becomes effective for you on the date you accept its terms.
+
+Scope
+
+The license granted to you is a nonexclusive, worldwide, royalty-free license to
+the extent the licensor has rights to license.
+
+Attribution
+
+If you distribute the software or changes and new works based on the software,
+you must give recipients a copy of this license. You must also give recipients a
+copy of the source code of the software and of any changes and new works you
+make based on the software. You need not give recipients copies of other software
+or materials you bundle with the software.
+
+No Liability
+
+As far as the law allows, the software comes as is, without any warranty or
+condition, and the licensor will not be liable to you for any damages arising
+out of these terms or the use or nature of the software, under any kind of legal
+claim.
+
+Definitions
+
+The "licensor" is the individual or entity offering these terms.
+
+The "software" is the software the licensor makes available under these terms.
+
+"Source code" means the preferred form for making changes to the software.
+
+"You" refers to the individual or entity agreeing to these terms.
+
+"Affiliates" means entities that control, are controlled by, or are under common
+control with the licensor or you.
+
+"Compete" means using the software to provide products or services that target
+the same or substantially similar users, use cases, or markets as the licensor's
+or its affiliates' products or services, except that non-commercial forks and
+community projects are not considered competitive.

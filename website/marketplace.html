@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Marketplace — Ocelot</title>
+    <meta
+      name="description"
+      content="Browse extensions for Ocelot: VSCode-compatible packages imported to signed .ocx archives."
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="inner">
+        <a class="logo" href="index.html">Ocel<span>o</span>t</a>
+        <nav class="site-nav">
+          <a href="index.html">Home</a>
+          <a href="marketplace.html" class="active">Marketplace</a>
+          <a href="support.html">Support</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="section">
+        <h2>Extension Marketplace</h2>
+        <p>
+          Ocelot runs a sandboxed extension host with a
+          <code>vscode.*</code> API shim, so most VSCode extensions install
+          unchanged: the <code>.vsix</code> importer translates packages into
+          signed first-party <code>.ocx</code> archives with a manifest, semver,
+          and provenance metadata. Listings below mirror the Phase&nbsp;3
+          registry once it ships.
+        </p>
+        <div class="callout">
+          <strong>Status:</strong> listings are populated from the extension
+          registry at milestone M3. The page structure below is final — browse,
+          publisher pages, version history, and install counts.
+        </div>
+      </section>
+
+      <section class="section" id="categories">
+        <h2>Categories</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th>Examples</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Languages</td>
+              <td>
+                Rust, Python, TypeScript, Go toolchains &amp; LSP wrappers
+              </td>
+            </tr>
+            <tr>
+              <td>Themes</td>
+              <td>Ported VSCode color themes, all 100 built-ins</td>
+            </tr>
+            <tr>
+              <td>Keymaps</td>
+              <td>VIM, Sublime, Emacs-style bindings</td>
+            </tr>
+            <tr>
+              <td>Formatters &amp; linters</td>
+              <td>rustfmt, ruff, prettier, eslint bridges</td>
+            </tr>
+            <tr>
+              <td>AI providers</td>
+              <td>OpenAI-compatible, Anthropic, local Ollama endpoints</td>
+            </tr>
+            <tr>
+              <td>Remote &amp; SCM</td>
+              <td>SSH workspaces, Git integration</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section" id="listings">
+        <h2>Featured extensions</h2>
+        <div class="card-grid">
+          <div class="card">
+            <div class="card-meta">Languages · v0.1.0 · 12k installs</div>
+            <h3>Rust Analyzer Bridge</h3>
+            <p>
+              Full <code>rust-analyzer</code> integration: diagnostics, inlay
+              hints, cargo targets, and macro expansion through the in-process
+              LSP client.
+            </p>
+          </div>
+          <div class="card">
+            <div class="card-meta">AI · v0.2.1 · 8.4k installs</div>
+            <h3>Local Copilot (Ollama)</h3>
+            <p>
+              Point the built-in assistant at a local Ollama server for offline
+              ghost-text completions and chat. No API key required.
+            </p>
+          </div>
+          <div class="card">
+            <div class="card-meta">Keymaps · v1.0.0 · 7.1k installs</div>
+            <h3>Modal Core</h3>
+            <p>
+              Extra VIM registers, text objects, and macros layered on top of
+              the built-in modal editing module.
+            </p>
+          </div>
+          <div class="card">
+            <div class="card-meta">Formatters · v0.4.0 · 5.6k installs</div>
+            <h3>Polyglot Format</h3>
+            <p>
+              Runs ruff, prettier, clang-format and rustfmt on save with a
+              single unified settings block.
+            </p>
+          </div>
+          <div class="card">
+            <div class="card-meta">Themes · v2.3.0 · 4.9k installs</div>
+            <h3>Paper Light Pack</h3>
+            <p>
+              Ten high-contrast light themes validated by the same contrast
+              checker used for the built-in palette set.
+            </p>
+          </div>
+          <div class="card">
+            <div class="card-meta">Remote · v0.1.0 · 3.2k installs</div>
+            <h3>SSH Workspace</h3>
+            <p>
+              Open and edit remote folders over SSH with server-side LSP and
+              file watching.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="publishing">
+        <h2>Publishing an extension</h2>
+        <ol
+          class="feature-list"
+          style="list-style: decimal; padding-left: 20px"
+        >
+          <li>
+            Package your extension as a <code>.vsix</code>, or author directly
+            against the <code>.ocx</code> manifest format.
+          </li>
+          <li>
+            Run the importer locally; it validates the manifest and semver, then
+            signs the archive.
+          </li>
+          <li>
+            Submit for registry review — signature verification and provenance
+            checks run on upload.
+          </li>
+          <li>
+            Listings, version history, and install counts appear on this page.
+          </li>
+        </ol>
+        <div class="callout">
+          <strong>Questions about publishing?</strong>
+          <a href="support.html">Open a support ticket</a> — select the
+          "Extension" category.
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="inner">
+        <span
+          >© Ocelot contributors. PolyForm Noncommercial License 1.0.0.</span
+        >
+        <nav>
+          <a href="index.html">Home</a>
+          <a href="marketplace.html">Marketplace</a>
+          <a href="support.html">Support</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

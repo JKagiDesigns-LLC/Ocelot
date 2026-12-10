@@ -1,0 +1,120 @@
+#!/bin/sh
+# ocelot pre-commit hook: tests, lint/format, security checks.
+# Installed by scripts/setup-git-hooks.sh.
+#
+# Degrades gracefully: missing optional tools (cargo, gitleaks, cargo-audit,
+# ruff...) are skipped with a warning. Only a real check failure blocks the
+# commit. Set PRECOMMIT_STRICT=1 to also fail on missing tools.
+
+set -u
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    echo "pre-commit: not inside a git repository" >&2
+    exit 1
+}
+cd "$REPO_ROOT" || exit 1
+
+STRICT=${PRECOMMIT_STRICT:-0}
+failures=0
+skipped=0
+
+warn() {
+    echo "pre-commit: WARN: $*" >&2
+    skipped=$((skipped + 1))
+    if [ "$STRICT" = "1" ]; then
+        failures=$((failures + 1))
+    fi
+}
+
+run() {
+    # run <label> <command...>
+    label=$1
+    shift
+    echo "pre-commit: $label"
+    if ! "$@"; then
+        echo "pre-commit: FAIL: $label" >&2
+        failures=$((failures + 1))
+        return 1
+    fi
+    return 0
+}
+
+have() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+has_staged_rust() {
+    git diff --cached --name-only --diff-filter=ACM | grep -q '\.rs$'
+}
+
+has_staged_python() {
+    git diff --cached --name-only --diff-filter=ACM | grep -q '\.py$'
+}
+
+# --- 1. Format / lint -------------------------------------------------------
+
+if have cargo && [ -f Cargo.toml ]; then
+    if has_staged_rust; then
+        run "rustfmt" cargo fmt --all -- --check || true
+        run "clippy" cargo clippy --all-targets -- -D warnings || true
+    fi
+else
+    warn "cargo toolchain or Cargo.toml not present; skipping rustfmt/clippy"
+fi
+
+if has_staged_python; then
+    if have ruff; then
+        run "ruff check" ruff check .
+    elif have python3 && python3 -m ruff --version >/dev/null 2>&1; then
+        run "ruff check" python3 -m ruff check .
+    else
+        warn "ruff not installed; skipping Python lint"
+    fi
+fi
+
+# --- 2. Tests ---------------------------------------------------------------
+
+if have cargo && [ -f Cargo.toml ]; then
+    run "cargo test" cargo test --all-targets || true
+elif have python3 && { [ -d tests ] || [ -f pytest.ini ] || [ -f pyproject.toml ]; }; then
+    if python3 -m pytest --version >/dev/null 2>&1; then
+        run "pytest" python3 -m pytest || true
+    else
+        warn "pytest not installed; skipping Python tests"
+    fi
+else
+    warn "no test suite detected (no Cargo.toml / pytest setup); skipping tests"
+fi
+
+# --- 3. Security ------------------------------------------------------------
+
+if have gitleaks; then
+    run "gitleaks (secrets scan)" gitleaks detect --no-git --redact || true
+else
+    warn "gitleaks not installed; skipping secret scan (https://github.com/gitleaks/gitleaks)"
+fi
+
+if [ -f Cargo.toml ]; then
+    if have cargo-audit; then
+        # --no-fetch: cargo-audit's advisory-db git fetch corrupts the local
+        # index during a commit; run `cargo audit` manually to refresh.
+        run "cargo audit" cargo audit --no-fetch || true
+    elif have cargo && cargo audit --help >/dev/null 2>&1; then
+        run "cargo audit" cargo audit --no-fetch || true
+    else
+        warn "cargo-audit not installed; skipping Rust advisory audit (cargo install cargo-audit)"
+    fi
+fi
+
+# --- Summary ----------------------------------------------------------------
+
+if [ "$failures" -gt 0 ]; then
+    echo "pre-commit: $failures check(s) failed — commit blocked." >&2
+    echo "pre-commit: (fix the failures, or use 'git commit --no-verify' to bypass)" >&2
+    exit 1
+fi
+
+if [ "$skipped" -gt 0 ]; then
+    echo "pre-commit: passed with $skipped skipped check(s) (missing optional tools)."
+fi
+exit 0

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Support &amp; Bug Reports — Ocelot</title>
+    <meta
+      name="description"
+      content="File a bug report or support ticket for Ocelot. Tickets are triaged by the maintainers."
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="inner">
+        <a class="logo" href="index.html">Ocel<span>o</span>t</a>
+        <nav class="site-nav">
+          <a href="index.html">Home</a>
+          <a href="marketplace.html">Marketplace</a>
+          <a href="support.html" class="active">Support</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="section">
+        <h2>Support &amp; Bug Reports</h2>
+        <p>
+          Found a bug or need help? Open a ticket below. Tickets go into a
+          maintainer triage queue with statuses
+          <em>Open → Investigating → Resolved</em>; you receive an email when
+          the status changes. You do not need an account — email verification is
+          enough.
+        </p>
+        <div class="callout">
+          <strong>Note:</strong> this form is the only supported bug-reporting
+          channel. For code contributions (pull requests) see
+          <code>CONTRIBUTING.md</code>; for security issues, follow the security
+          contact documented in <code>LICENSE</code> (PolyForm Noncommercial)
+          and the project hooks' findings pipeline.
+        </div>
+      </section>
+
+      <section class="section">
+        <h2>Open a ticket</h2>
+        <form class="form" action="#" method="post">
+          <div class="field-row">
+            <div class="field">
+              <label for="name">Your name</label>
+              <input
+                type="text"
+                id="name"
+                name="name"
+                autocomplete="name"
+                required
+              />
+            </div>
+            <div class="field">
+              <label for="email">Email (for status updates)</label>
+              <input
+                type="email"
+                id="email"
+                name="email"
+                autocomplete="email"
+                required
+              />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="category">Category</label>
+            <select id="category" name="category" required>
+              <option value="bug">Bug report — editor misbehaves</option>
+              <option value="extension">
+                Extension — install, publish, or runtime issue
+              </option>
+              <option value="support">Support — question or setup help</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="version">Ocelot version</label>
+            <p class="hint">
+              Found in Help → About, e.g. <code>0.1.0-preview</code>
+            </p>
+            <input
+              type="text"
+              id="version"
+              name="version"
+              placeholder="0.1.0-preview"
+            />
+          </div>
+
+          <div class="field">
+            <label for="title">Summary</label>
+            <input
+              type="text"
+              id="title"
+              name="title"
+              maxlength="120"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="details">Details</label>
+            <p class="hint">
+              For bugs: steps to reproduce, expected vs. actual behavior, OS,
+              logs, and screenshots if available.
+            </p>
+            <textarea id="details" name="details" required></textarea>
+          </div>
+
+          <button class="btn btn-primary" type="submit">Submit ticket</button>
+        </form>
+      </section>
+
+      <section class="section">
+        <h2>Ticket lifecycle</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Meaning</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Open</td>
+              <td>Submitted and awaiting triage</td>
+            </tr>
+            <tr>
+              <td>Investigating</td>
+              <td>A maintainer has picked it up</td>
+            </tr>
+            <tr>
+              <td>Resolved</td>
+              <td>Fixed or answered; you get an email with the outcome</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          Need an extension instead? Browse the
+          <a href="marketplace.html">marketplace</a>, or return to the
+          <a href="index.html">home page</a> for the feature overview and
+          roadmap.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="inner">
+        <span
+          >© Ocelot contributors. PolyForm Noncommercial License 1.0.0.</span
+        >
+        <nav>
+          <a href="index.html">Home</a>
+          <a href="marketplace.html">Marketplace</a>
+          <a href="support.html">Support</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

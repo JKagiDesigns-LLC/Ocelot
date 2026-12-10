@@ -1,0 +1,65 @@
+# Ocelot pipeline: quality gates (format, lint, test, security) + GitHub mirror.
+# CI mirrors the local scripts/hooks/pre-commit checks: format -> lint -> tests
+# -> security (gitleaks, cargo-audit). The mirror job pushes the default branch
+# (main) to github.com/JKagiDesigns-LLC/Ocelot only after they all pass.
+stages:
+  - test
+  - mirror
+
+# --- Placeholder stubs (later tasks replace the scripts with the real commands) ---
+
+format:
+  stage: test
+  image: rust:1-bookworm
+  script:
+    # Parity with pre-commit 'format' hooks (rustfmt; ruff in the python hook).
+    - cargo fmt --all --check
+
+lint:
+  stage: test
+  image: rust:1-bookworm
+  script:
+    # Parity with pre-commit 'lint' hooks: clippy (+ ruff in the python hook).
+    - cargo clippy --all-targets --all-features -- -D warnings
+
+test:
+  stage: test
+  image: rust:1-bookworm
+  script:
+    # Parity with pre-commit 'tests' hook.
+    - cargo test --all-features
+
+security:
+  stage: test
+  image: rust:1-bookworm
+  before_script:
+    # Parity with pre-commit 'security' hooks: secret scan + dependency audit.
+    - apt-get update -qq && apt-get install -y -qq git > /dev/null
+    - curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz -C /usr/local/bin gitleaks
+    - cargo install cargo-audit --locked
+  script:
+    - gitleaks detect --no-git --source . --verbose
+    - cargo audit
+
+# --- GitHub mirror ---
+# Pushes main to github.com:JKagiDesigns-LLC/Ocelot after the test/lint stage
+# succeeds. GITHUB_MIRROR_KEY is an SSH deploy key stored as a masked +
+# protected CI/CD variable (Settings > CI/CD > Variables) — never committed.
+# Non-forced push, so a diverged GitHub repo fails loudly instead of overwriting.
+github-mirror:
+  stage: mirror
+  image: alpine:3.20
+  needs: [format, lint, test, security]
+  variables:
+    GIT_DEPTH: "0" # full history so the push is a fast-forward, not a shallow-clone rejection
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH # main only
+  script:
+    - apk add --no-cache git openssh > /dev/null
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - printf '%s\n' "$GITHUB_MIRROR_KEY" > ~/.ssh/id_ed25519
+    - chmod 600 ~/.ssh/id_ed25519
+    - ssh-keyscan github.com >> ~/.ssh/known_hosts 2> /dev/null
+    - chmod 644 ~/.ssh/known_hosts
+    - git remote add github git@github.com:JKagiDesigns-LLC/Ocelot.git
+    - git push github "${CI_COMMIT_SHA}:refs/heads/${CI_DEFAULT_BRANCH}"

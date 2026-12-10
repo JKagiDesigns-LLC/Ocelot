@@ -1,0 +1,59 @@
+# Pre-commit hooks for ocelot.
+# Install:  ./scripts/setup-git-hooks.sh   (installs scripts/hooks/pre-commit)
+# Or with the pre-commit framework:  pre-commit install
+#
+# The native hook (scripts/hooks/pre-commit) degrades gracefully: missing
+# toolchains (cargo, gitleaks, cargo-audit, ruff...) produce a warning and a
+# skip, never a hard failure for optional tools.
+default_language_version:
+  python: python3
+
+repos:
+  - repo: local
+    hooks:
+      - id: shell-lint
+        name: shellcheck (hook scripts)
+        entry: bash -c 'command -v shellcheck >/dev/null 2>&1 && shellcheck scripts/hooks/pre-commit scripts/setup-git-hooks.sh || echo "shellcheck not installed; skipping (optional)"'
+        language: system
+        pass_filenames: false
+        files: ^scripts/(hooks/)?[^/]+\.sh$|^scripts/hooks/pre-commit$
+
+      - id: tests
+        name: run test suite
+        entry: bash -c 'if command -v cargo >/dev/null 2>&1 && [ -f Cargo.toml ]; then cargo test --all-targets; elif [ -d tests ] || ls test_*.py *_test.py >/dev/null 2>&1; then python3 -m pytest; else echo "no test suite yet; skipping"; fi'
+        language: system
+        pass_filenames: false
+
+      - id: rustfmt
+        name: rustfmt check
+        entry: bash -c 'if command -v cargo >/dev/null 2>&1 && [ -f Cargo.toml ]; then cargo fmt --all -- --check; else echo "cargo/rustfmt not present or no Cargo.toml; skipping"; fi'
+        language: system
+        pass_filenames: false
+        files: \.rs$
+
+      - id: clippy
+        name: clippy lint
+        entry: bash -c 'if command -v cargo >/dev/null 2>&1 && [ -f Cargo.toml ]; then cargo clippy --all-targets -- -D warnings; else echo "cargo/clippy not present or no Cargo.toml; skipping"; fi'
+        language: system
+        pass_filenames: false
+        files: \.rs$
+
+      - id: ruff
+        name: ruff (Python lint)
+        entry: bash -c 'if command -v ruff >/dev/null 2>&1; then ruff check .; elif command -v python3 >/dev/null 2>&1; then python3 -m ruff check . 2>/dev/null || echo "ruff not installed; skipping (optional)"; else echo "no python tooling; skipping"; fi'
+        language: system
+        pass_filenames: false
+        files: \.py$
+
+      - id: gitleaks
+        name: gitleaks (secret/security scan)
+        entry: bash -c 'if command -v gitleaks >/dev/null 2>&1; then gitleaks detect --no-git --redact --verbose; else echo "gitleaks not installed; skipping security scan (optional) — see https://github.com/gitleaks/gitleaks"; fi'
+        language: system
+        pass_filenames: false
+
+      - id: cargo-audit
+        name: cargo audit (Rust security advisories)
+        entry: bash -c 'if [ -f Cargo.toml ] && command -v cargo-audit >/dev/null 2>&1; then cargo audit --no-fetch; elif [ -f Cargo.toml ] && command -v cargo >/dev/null 2>&1 && cargo audit --help >/dev/null 2>&1; then cargo audit --no-fetch; else echo "cargo-audit not installed or no Cargo.toml; skipping security audit (optional)"; fi'
+        language: system
+        pass_filenames: false
+        files: ^(Cargo\.toml|Cargo\.lock)$

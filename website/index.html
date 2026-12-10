@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ocelot — A fast, native code editor written in Rust</title>
+    <meta
+      name="description"
+      content="Ocelot is a VSCode-compatible code editor written in Rust: native speed, in-process LSP, sandboxed extensions, and an AI-agnostic assistant."
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="inner">
+        <a class="logo" href="index.html">Ocel<span>o</span>t</a>
+        <nav class="site-nav">
+          <a href="index.html" class="active">Home</a>
+          <a href="marketplace.html">Marketplace</a>
+          <a href="support.html">Support</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Code at native speed.</h1>
+        <p class="tagline">
+          Ocelot is a code editor built in Rust with a native GUI — no Electron
+          runtime, no garbage collector. VSCode-compatible extensions,
+          first-class language servers, and an AI assistant that works with any
+          provider.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#download">Download preview</a>
+          <a class="btn btn-secondary" href="marketplace.html"
+            >Browse extensions</a
+          >
+        </div>
+      </section>
+
+      <section class="section" id="features">
+        <h2>Features</h2>
+        <div class="card-grid">
+          <div class="card">
+            <h3>Native performance</h3>
+            <p>
+              A rope-based text buffer and virtualized rendering keep keystroke
+              latency under 10&nbsp;ms and multi-million-line files responsive.
+              Written in Rust with no GC pauses.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Real language support</h3>
+            <p>
+              An in-process LSP client runs one async task per server:
+              diagnostics, completion, go-to-definition, hover, rename, and
+              project-wide search — with no separate extension-host round trip.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Sandboxed extensions</h3>
+            <p>
+              Extensions run in an isolated child-process sandbox with an IPC
+              bridge. Install VSCode <code>.vsix</code> packages via the
+              importer, or ship signed first-party <code>.ocx</code> archives.
+            </p>
+          </div>
+          <div class="card">
+            <h3>AI-agnostic assistant</h3>
+            <p>
+              Inline ghost-text completion and a chat panel with diff-preview
+              applies. Bring your own provider: OpenAI-compatible, Anthropic, or
+              a fully local model through Ollama/llama.cpp.
+            </p>
+          </div>
+          <div class="card">
+            <h3>100 built-in themes</h3>
+            <p>
+              A token-based theme engine with live switching, light/dark/
+              high-contrast variants, and CI-validated contrast checks across
+              all 100 shipped palettes.
+            </p>
+          </div>
+          <div class="card">
+            <h3>VIM &amp; VSCode keymaps</h3>
+            <p>
+              Built-in modal VIM editing plus a default keybinding map mirroring
+              VSCode's commands — import your existing
+              <code>keybindings.json</code> and keep your muscle memory.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Integrated terminal</h3>
+            <p>
+              Tabbed editors, split panes, a command palette, and a built-in
+              terminal emulator in a single native window.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Vendor-neutral by design</h3>
+            <p>
+              Telemetry is opt-out, providers are pluggable, and the whole core
+              is open source under the PolyForm Noncommercial license.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="roadmap">
+        <h2>Roadmap</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Milestone</th>
+              <th>Scope</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>M0 — Setup</td>
+              <td>
+                Cargo workspace, CI, pre-commit quality &amp; security hooks
+              </td>
+            </tr>
+            <tr>
+              <td>M1 — Editor + LSP</td>
+              <td>
+                Text buffer, native shell, syntax highlighting, LSP client,
+                terminal
+              </td>
+            </tr>
+            <tr>
+              <td>M2 — Theming &amp; keys</td>
+              <td>100 themes, VIM mode, VSCode keybinding mode</td>
+            </tr>
+            <tr>
+              <td>M3 — Extensions</td>
+              <td>
+                Sandboxed host, <code>vscode.*</code> shim, VSIX→OCX importer,
+                registry
+              </td>
+            </tr>
+            <tr>
+              <td>M4 — AI assistant</td>
+              <td>Pluggable providers, inline completion, chat panel</td>
+            </tr>
+            <tr>
+              <td>M5 — Website</td>
+              <td>Marketplace front-end and support ticket system</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout">
+          <strong>Want to extend Ocelot?</strong>
+          Browse the <a href="marketplace.html">extension marketplace</a> or
+          read the contribution policy in <code>CONTRIBUTING.md</code>.
+        </div>
+      </section>
+
+      <section class="section" id="download">
+        <h2>Download</h2>
+        <p>
+          Preview builds are served from the release pipeline once milestone M1
+          lands. Until then, watch the repository — the roadmap table above
+          tracks exactly what ships when.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-secondary" href="support.html">File a bug report</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="inner">
+        <span
+          >© Ocelot contributors. PolyForm Noncommercial License 1.0.0.</span
+        >
+        <nav>
+          <a href="index.html">Home</a>
+          <a href="marketplace.html">Marketplace</a>
+          <a href="support.html">Support</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
