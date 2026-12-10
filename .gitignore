@@ -18,3 +18,5 @@ node_modules/
 
 # Local agent/tooling state
 .hexiel/
+support_api/venv/
+support_api/support.db
