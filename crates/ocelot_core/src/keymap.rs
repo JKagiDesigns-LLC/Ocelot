@@ -1,6 +1,182 @@
-: Action::SetMode(InputMode::Normal),
+//! Keybinding engine supporting VSCode-style keymaps and VIM modal editing.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KeyCode {
+    Char(char),
+    Ctrl,
+    Shift,
+    Alt,
+    Escape,
+    Enter,
+    Tab,
+    Backspace,
+    Delete,
+    F(u8),
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct KeyChord {
+    pub modifiers: Vec<KeyCode>,
+    pub key: KeyCode,
+}
+
+impl KeyChord {
+    pub fn plain(c: char) -> Self {
+        Self {
+            modifiers: Vec::new(),
+            key: KeyCode::Char(c),
+        }
+    }
+
+    pub fn with_modifier(modifier: KeyCode, c: char) -> Self {
+        Self {
+            modifiers: vec![modifier],
+            key: KeyCode::Char(c),
+        }
+    }
+
+    pub fn two_modifiers(m1: KeyCode, m2: KeyCode, c: char) -> Self {
+        Self {
+            modifiers: vec![m1, m2],
+            key: KeyCode::Char(c),
+        }
+    }
+
+    pub fn key(key: KeyCode) -> Self {
+        Self {
+            modifiers: Vec::new(),
+            key,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputMode {
+    #[default]
+    Normal,
+    Insert,
+    Visual,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Command(String),
+    SetMode(InputMode),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyBinding {
+    pub keys: Vec<KeyChord>,
+    pub when: Option<String>,
+    pub context: Option<String>,
+    pub action: Action,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VscodeKeymap {
+    pub bindings: Vec<KeyBinding>,
+}
+
+impl VscodeKeymap {
+    pub fn new() -> Self {
+        Self {
+            bindings: vec![
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 'n')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.files.newUntitledFile".to_string()),
                 },
-                // Basic normal-mode motions
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 'o')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.files.openFile".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 's')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.files.save".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 'q')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.quit".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, 'p')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.showCommands".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::key(KeyCode::F(1))],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.showCommands".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, '=')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.zoomIn".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, '-')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.zoomOut".to_string()),
+                },
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VimKeymap {
+    pub bindings: Vec<KeyBinding>,
+}
+
+impl VimKeymap {
+    pub fn new() -> Self {
+        Self {
+            bindings: vec![
+                KeyBinding {
+                    keys: vec![KeyChord::plain('i')],
+                    when: Some("vimMode == normal".to_string()),
+                    context: None,
+                    action: Action::SetMode(InputMode::Insert),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::plain('a')],
+                    when: Some("vimMode == normal".to_string()),
+                    context: None,
+                    action: Action::SetMode(InputMode::Insert),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::plain('v')],
+                    when: Some("vimMode == normal".to_string()),
+                    context: None,
+                    action: Action::SetMode(InputMode::Visual),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::key(KeyCode::Escape)],
+                    when: Some("vimMode != normal".to_string()),
+                    context: None,
+                    action: Action::SetMode(InputMode::Normal),
+                },
                 KeyBinding {
                     keys: vec![KeyChord::plain('h')],
                     when: Some("vimMode == normal".to_string()),
@@ -54,55 +230,41 @@
     }
 }
 
-/// An active keymap registry that resolves chords against the current input mode.
 #[derive(Clone, Debug, Default)]
 pub struct Keymap {
     bindings: Vec<KeyBinding>,
-    /// Currently accumulated keys waiting for a chord to complete.
     pending: Vec<KeyChord>,
 }
 
 impl Keymap {
-    /// Create an empty keymap.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Load a keybinding set into the active map.
     pub fn load(&mut self, bindings: Vec<KeyBinding>) {
         self.bindings = bindings;
         self.pending.clear();
     }
 
-    /// Register one additional binding.
     pub fn add(&mut self, binding: KeyBinding) {
         self.bindings.push(binding);
     }
 
-    /// Feed a key event and return the resolved action, if any.
-    ///
-    /// If the keystroke matches a prefix of one or more chords, it is buffered
-    /// and `None` is returned until a full match or a timeout/invalidation.
     pub fn handle_key(&mut self, chord: KeyChord, mode: InputMode) -> Option<&Action> {
         self.pending.push(chord);
-
         let matches: Vec<&KeyBinding> = self
             .bindings
             .iter()
             .filter(|b| self.matches(b, mode))
             .collect();
-
         if matches.is_empty() {
-            // No possible completion; reset pending.
             self.pending.clear();
             return None;
         }
-
         let exact = matches.iter().find(|b| b.keys.len() == self.pending.len());
         if exact.is_some() {
             self.pending.clear();
         }
-
         exact.map(|b| &b.action)
     }
 
@@ -137,7 +299,6 @@ impl Keymap {
         true
     }
 
-    /// Clear any pending chord state (e.g. on focus loss).
     pub fn reset(&mut self) {
         self.pending.clear();
     }
@@ -151,10 +312,15 @@ mod tests {
     fn vscode_keymap_matches_simple_binding() {
         let mut km = Keymap::new();
         km.load(VscodeKeymap::new().bindings);
-        let action = km.handle_key(KeyChord::with_modifier(KeyCode::Ctrl, 'o'), InputMode::Insert);
+        let action = km.handle_key(
+            KeyChord::with_modifier(KeyCode::Ctrl, 'o'),
+            InputMode::Insert,
+        );
         assert_eq!(
             action,
-            Some(&Action::Command("workbench.action.files.openFile".to_string()))
+            Some(&Action::Command(
+                "workbench.action.files.openFile".to_string()
+            ))
         );
     }
 
@@ -162,10 +328,8 @@ mod tests {
     fn vim_keymap_respects_mode() {
         let mut km = Keymap::new();
         km.load(VimKeymap::new().bindings);
-        // 'i' in normal mode enters insert.
         let action = km.handle_key(KeyChord::plain('i'), InputMode::Normal);
         assert_eq!(action, Some(&Action::SetMode(InputMode::Insert)));
-        // 'i' in insert mode should not match a normal-mode binding.
         km.reset();
         let action = km.handle_key(KeyChord::plain('i'), InputMode::Insert);
         assert!(action.is_none());
@@ -182,7 +346,9 @@ mod tests {
         let second = km.handle_key(shift_p, InputMode::Insert);
         assert_eq!(
             second,
-            Some(&Action::Command("workbench.action.showCommands".to_string()))
+            Some(&Action::Command(
+                "workbench.action.showCommands".to_string()
+            ))
         );
     }
 }

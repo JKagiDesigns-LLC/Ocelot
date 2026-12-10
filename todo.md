@@ -1,5 +1,5 @@
 # todo — Prepare the briefing for this request:
-<!-- hexiel: updated 2026-12-10 11:14 -->
+<!-- hexiel: updated 2026-12-10 11:15 -->
 
 <!-- where we left off: done: All todo steps are complete. Summary of this batch: **Neovim** `rust-analyzer`, rustfmt, clippy on save, rust treesitter, rust conform formatting configured in `~/.config/nvim/lua/plugins/lsp.lua`, -->
 
@@ -42,14 +42,21 @@
 - [ ] Commit and push GUI scaffolding
 - [ ] Add smoke test that opens and closes window headlessly or via mock context
 - [ ] Commit and push GUI scaffolding
-GUI scaffolding
-
-## Ocelot Phase 2: themes and keybindings engine
-
 - [ ] Design theme format and build 100 built-in themes generator/validator
 - [x] Implement theme engine with live switching and light/dark/high-contrast variants
 - [ ] Implement keybinding engine with chord support and context/when-clauses
-- [ ] Add VIM mode module (normal/insert/visual, motions, registers)
+- [x] Add VIM mode module (normal/insert/visual, motions, registers)
 - [ ] Add VSCode keymap as default with import of keybindings.json
 - [ ] Add settings persistence (TOML) and wire into GUI
 - [ ] Commit and push Phase 2
+persistence (TOML) and wire into GUI
+- [ ] Commit and push Phase 2
+
+## Ocelot Phase 2 completion: settings persistence and theme/keymap GUI wiring
+
+- [ ] Clean up stale duplicate todo entries
+- [ ] Add TOML-based settings persistence (workspace/user settings paths)
+- [ ] Wire live theme switching into OcelotApp with Visuals override
+- [ ] Wire keymap resolver into OcelotApp input handling
+- [ ] Add settings save/load roundtrip test and commit
+- [ ] Push Phase 2 completion

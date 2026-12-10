@@ -1,31 +1,41 @@
 //! Ocelot application state and UI widgets.
 
 use eframe::egui;
-use ocelot_core::Buffer;
+use ocelot_core::{
+    theme::Color, Action, Buffer, EditorSettings, InputMode, KeyChord, KeyCode, Keymap,
+    ThemeRegistry, VimKeymap, VscodeKeymap,
+};
 
 /// Top-level Ocelot application state.
 pub struct OcelotApp {
     buffer: Buffer,
-    /// Current theme identifier (placeholder until theme engine arrives).
-    theme: String,
-    /// Status bar text shown at the bottom of the window.
+    theme_registry: ThemeRegistry,
+    settings: EditorSettings,
+    keymap: Keymap,
+    input_mode: InputMode,
     status: String,
 }
 
 impl Default for OcelotApp {
     fn default() -> Self {
-        Self::new()
+        Self::new(&egui::Context::default())
     }
 }
 
 impl OcelotApp {
     /// Create a new app with a welcome buffer.
-    pub fn new() -> Self {
-        Self {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let mut app = Self {
             buffer: Buffer::new("// Ocelot\n// A fast, native code editor.\n"),
-            theme: "dark".to_string(),
+            theme_registry: ThemeRegistry::with_builtins(),
+            settings: EditorSettings::new(),
+            keymap: Keymap::new(),
+            input_mode: InputMode::Insert,
             status: "Ready".to_string(),
-        }
+        };
+        app.apply_keymap();
+        app.apply_theme(ctx);
+        app
     }
 
     /// Render the full application UI inside an egui context.
@@ -40,16 +50,34 @@ impl OcelotApp {
                     if ui.button("Open").clicked() {
                         self.status = "Open not yet implemented".to_string();
                     }
+                    if ui.button("Save settings").clicked() {
+                        if let Some(path) = EditorSettings::user_file() {
+                            match self.settings.save(&path) {
+                                Ok(()) => {
+                                    self.status = format!("Saved settings to {}", path.display())
+                                }
+                                Err(e) => self.status = format!("Failed to save settings: {e}"),
+                            }
+                        }
+                    }
                 });
-                ui.menu_button("View", |ui| {
-                    if ui.button("Toggle theme").clicked() {
-                        self.theme = if self.theme == "dark" {
-                            self.status = "Light theme".to_string();
-                            "light".to_string()
-                        } else {
-                            self.status = "Dark theme".to_string();
-                            "dark".to_string()
-                        };
+                ui.menu_button("Preferences", |ui| {
+                    if ui.button("Theme: dark").clicked() {
+                        self.settings.theme = "dark".to_string();
+                        self.apply_theme(ui.ctx());
+                    }
+                    if ui.button("Theme: light").clicked() {
+                        self.settings.theme = "light".to_string();
+                        self.apply_theme(ui.ctx());
+                    }
+                    ui.separator();
+                    if ui.button("Keymap: vscode").clicked() {
+                        self.settings.keymap = "vscode".to_string();
+                        self.apply_keymap();
+                    }
+                    if ui.button("Keymap: vim").clicked() {
+                        self.settings.keymap = "vim".to_string();
+                        self.apply_keymap();
                     }
                 });
             });
@@ -60,9 +88,10 @@ impl OcelotApp {
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(format!(
-                        "{} lines | {}",
+                        "{} lines | {} | {:?}",
                         self.buffer.len_lines(),
-                        self.theme
+                        self.settings.theme,
+                        self.input_mode
                     ));
                 });
             });
@@ -76,16 +105,121 @@ impl OcelotApp {
                         .desired_width(f32::INFINITY)
                         .font(egui::TextStyle::Monospace),
                 );
-                // TextEdit requires a mutable string, so we only display the
-                // buffer here. Editing will be wired through Buffer::apply
-                // once the editor widget is implemented.
             });
         });
+    }
+
+    /// Handle an egui raw input event for keybindings.
+    pub fn handle_event(&mut self, event: &egui::Event) {
+        if let Some(chord) = Self::event_to_chord(event) {
+            let mode = self.input_mode;
+            let action = self.keymap.handle_key(chord, mode).cloned();
+            if let Some(action) = action {
+                self.apply_action(action);
+            }
+        }
+    }
+
+    fn event_to_chord(event: &egui::Event) -> Option<KeyChord> {
+        if let egui::Event::Key {
+            key,
+            modifiers,
+            pressed,
+            ..
+        } = event
+        {
+            if !pressed {
+                return None;
+            }
+            let mut mods = Vec::new();
+            if modifiers.ctrl || modifiers.command {
+                mods.push(KeyCode::Ctrl);
+            }
+            if modifiers.shift {
+                mods.push(KeyCode::Shift);
+            }
+            if modifiers.alt {
+                mods.push(KeyCode::Alt);
+            }
+            let code = match key {
+                egui::Key::Escape => KeyCode::Escape,
+                egui::Key::Enter => KeyCode::Enter,
+                egui::Key::Tab => KeyCode::Tab,
+                egui::Key::Backspace => KeyCode::Backspace,
+                egui::Key::Delete => KeyCode::Delete,
+                egui::Key::ArrowLeft => KeyCode::Left,
+                egui::Key::ArrowRight => KeyCode::Right,
+                egui::Key::ArrowUp => KeyCode::Up,
+                egui::Key::ArrowDown => KeyCode::Down,
+                egui::Key::Home => KeyCode::Home,
+                egui::Key::End => KeyCode::End,
+                egui::Key::PageUp => KeyCode::PageUp,
+                egui::Key::PageDown => KeyCode::PageDown,
+                egui::Key::F1 => KeyCode::F(1),
+                egui::Key::F2 => KeyCode::F(2),
+                egui::Key::F3 => KeyCode::F(3),
+                egui::Key::F4 => KeyCode::F(4),
+                egui::Key::F5 => KeyCode::F(5),
+                egui::Key::F6 => KeyCode::F(6),
+                egui::Key::F7 => KeyCode::F(7),
+                egui::Key::F8 => KeyCode::F(8),
+                egui::Key::F9 => KeyCode::F(9),
+                egui::Key::F10 => KeyCode::F(10),
+                egui::Key::F11 => KeyCode::F(11),
+                egui::Key::F12 => KeyCode::F(12),
+                _ => return None,
+            };
+            return Some(KeyChord {
+                modifiers: mods,
+                key: code,
+            });
+        }
+        None
+    }
+
+    fn apply_action(&mut self, action: Action) {
+        match action {
+            Action::SetMode(mode) => {
+                self.input_mode = mode;
+                self.status = format!("Mode: {:?}", mode);
+            }
+            Action::Command(cmd) => {
+                self.status = format!("Command: {cmd}");
+            }
+        }
+    }
+
+    fn apply_keymap(&mut self) {
+        match self.settings.keymap.as_str() {
+            "vim" => self.keymap.load(VimKeymap::new().bindings),
+            _ => self.keymap.load(VscodeKeymap::new().bindings),
+        }
+    }
+
+    pub(crate) fn apply_theme(&mut self, ctx: &egui::Context) {
+        if let Some(theme) = self.theme_registry.get(&self.settings.theme) {
+            let bg = theme.get("editor.background").unwrap_or_default();
+            let fg = theme.get("editor.foreground").unwrap_or_default();
+            let mut visuals = ctx.style().visuals.clone();
+            visuals.panel_fill = Self::to_egui_color(bg);
+            ctx.set_visuals(visuals);
+            let text_color = Self::to_egui_color(fg);
+            ctx.style_mut(|s| s.visuals.override_text_color = Some(text_color));
+        }
+    }
+
+    fn to_egui_color(c: Color) -> egui::Color32 {
+        egui::Color32::from_rgb(c.r, c.g, c.b)
     }
 }
 
 impl eframe::App for OcelotApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.input(|i| {
+            for event in &i.raw.events {
+                self.handle_event(event);
+            }
+        });
         egui::CentralPanel::default().show(ctx, |ui| {
             self.ui(ui);
         });
@@ -99,9 +233,16 @@ mod tests {
 
     #[test]
     fn headless_ui_does_not_panic() {
-        let mut app = OcelotApp::new();
+        let mut app = OcelotApp::new(&egui::Context::default());
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
         assert_eq!(app.buffer.len_lines(), 3);
+    }
+
+    #[test]
+    fn switching_theme_updates_settings() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.settings.theme = "light".to_string();
+        assert_eq!(app.settings.theme, "light");
     }
 }

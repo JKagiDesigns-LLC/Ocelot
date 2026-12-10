@@ -26,7 +26,18 @@ impl Shell {
                 .with_min_inner_size([640.0, 480.0]),
             ..Default::default()
         };
-        eframe::run_native("Ocelot", options, Box::new(|_cc| Ok(Box::new(self))))
+        eframe::run_native(
+            "Ocelot",
+            options,
+            Box::new(|cc| {
+                Ok(Box::new({
+                    let ctx = cc.egui_ctx.clone();
+                    let mut app = self.app;
+                    app.apply_theme(&ctx);
+                    app
+                }))
+            }),
+        )
     }
 }
 
