@@ -14,6 +14,7 @@ pub struct OcelotApp {
     keymap: Keymap,
     input_mode: InputMode,
     status: String,
+    extension_host: ocelot_extension_host::ExtensionHost,
 }
 
 impl Default for OcelotApp {
@@ -32,10 +33,15 @@ impl OcelotApp {
             keymap: Keymap::new(),
             input_mode: InputMode::Insert,
             status: "Ready".to_string(),
+            extension_host: ocelot_extension_host::ExtensionHost::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
         app
+    }
+
+    pub fn extension_host(&self) -> &ocelot_extension_host::ExtensionHost {
+        &self.extension_host
     }
 
     /// Render the full application UI inside an egui context.
@@ -76,6 +82,9 @@ impl OcelotApp {
                         }
                     }
                     ui.separator();
+                    if ui.button("Extensions (Phase 3 Wired)").clicked() {
+                        self.status = "Extension host initialized".to_string();
+                    }
                     if ui.button("Keymap: vscode").clicked() {
                         self.settings.keymap = "vscode".to_string();
                         self.apply_keymap();
