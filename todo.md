@@ -51,3 +51,11 @@ Next step per user direction.
 - [ ] Add tree-sitter syntax highlighting crate and hook into GUI
 - [ ] Implement file open/save dialogs via rfd and project workspace browsing
 - [ ] Commit and push editor polish
+
+## Finalize remaining polish + deferred CI items
+
+- [ ] Add GitLab CI Windows/macOS runner placeholders (deferred until runners available)
+- [ ] Verify release workflow is committed and pushed
+- [ ] Wire real async AI inline completion in the editor with tokio runtime
+- [ ] Commit and push final polish
+- [ ] Update todo.md to reflect final state and push

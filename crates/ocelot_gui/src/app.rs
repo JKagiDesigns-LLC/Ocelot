@@ -1,11 +1,13 @@
 //! Ocelot application state and UI widgets.
 
 use eframe::egui;
-use ocelot_ai::AiRouter;
+use ocelot_ai::{AiProviderKind, AiRouter, CompletionRequest};
 use ocelot_core::{
     highlight_text_for_path, theme::Color, Action, Buffer, EditorSettings, InputMode, KeyChord,
     KeyCode, Keymap, ThemeRegistry, VimKeymap, VscodeKeymap,
 };
+
+use crate::ai_worker::AiWorker;
 
 /// Top-level Ocelot application state.
 pub struct OcelotApp {
@@ -17,6 +19,7 @@ pub struct OcelotApp {
     status: String,
     extension_host: ocelot_extension_host::ExtensionHost,
     ai_router: AiRouter,
+    ai_worker: AiWorker,
     ai_chat_input: String,
     ai_chat_history: Vec<(String, String)>,
     ai_suggestion: String,
@@ -33,6 +36,8 @@ impl Default for OcelotApp {
 impl OcelotApp {
     /// Create a new app with a welcome buffer.
     pub fn new(ctx: &egui::Context) -> Self {
+        let router = AiRouter::new();
+        let ai_worker = AiWorker::new(router.clone());
         let mut app = Self {
             buffer: Buffer::new("// Ocelot\n// A fast, native code editor.\n"),
             theme_registry: ThemeRegistry::with_builtins(),
@@ -41,7 +46,8 @@ impl OcelotApp {
             input_mode: InputMode::Insert,
             status: "Ready".to_string(),
             extension_host: ocelot_extension_host::ExtensionHost::new(),
-            ai_router: AiRouter::new(),
+            ai_router: router,
+            ai_worker,
             ai_chat_input: String::new(),
             ai_chat_history: Vec::new(),
             ai_suggestion: String::new(),
@@ -71,6 +77,18 @@ impl OcelotApp {
         let _ = self.ai_chat_input.len();
         let _ = self.ai_chat_history.len();
         let show_ai_panel = !self.ai_chat_history.is_empty() || !self.ai_chat_input.is_empty();
+
+        for result in self.ai_worker.poll_responses() {
+            if result.text.is_empty() {
+                self.ai_suggestion.clear();
+                self.ai_pending = false;
+                self.status = "AI completion returned no result".to_string();
+            } else {
+                self.ai_suggestion = result.text;
+                self.ai_pending = false;
+                self.status = format!("AI completion ready ({}", self.ai_suggestion.len());
+            }
+        }
 
         egui::TopBottomPanel::top("menu_bar").show_inside(ui, |ui| {
             egui::menu::bar(ui, |ui| {
@@ -121,10 +139,16 @@ impl OcelotApp {
                     if ui.button("Ask AI: explain selection").clicked() {
                         self.status = "AI explain requested (Phase 4)".to_string();
                     }
-                    if ui.button("AI ghost completion").clicked() {
-                        self.status = "AI completion requested".to_string();
-                        self.ai_pending = true;
-                    }
+                      if ui.button("AI ghost completion").clicked() {
+                          let text = self.buffer.text();
+                          let request = CompletionRequest::prompt(
+                              Some("You are a helpful coding assistant. Complete the code after the cursor concisely.".to_string()),
+                              format!("{}\n\nComplete the next few lines:", text.trim()),
+                          );
+                          let _ = self.ai_worker.request(request, AiProviderKind::Ollama);
+                          self.status = "AI completion requested".to_string();
+                          self.ai_pending = true;
+                      }
                 });
                 ui.menu_button("Preferences", |ui| {
                     let mut theme_ids: Vec<String> =

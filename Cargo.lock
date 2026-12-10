@@ -2544,6 +2544,7 @@ dependencies = [
  "ocelot_core",
  "ocelot_extension_host",
  "rfd",
+ "tokio",
 ]
 
 [[package]]

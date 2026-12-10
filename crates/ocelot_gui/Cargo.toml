@@ -12,3 +12,4 @@ ocelot_ai = { version = "0.1.0", path = "../ocelot_ai" }
 ocelot_core = { version = "0.1.0", path = "../ocelot_core" }
 ocelot_extension_host = { version = "0.1.0", path = "../ocelot_extension_host" }
 rfd = "0.17.2"
+tokio = { version = "1.53.3", features = ["rt-multi-thread"] }
