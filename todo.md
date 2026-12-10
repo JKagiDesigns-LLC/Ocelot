@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- hexiel: updated 2026-12-10 12:45 -->
+<!-- hexiel: updated 2026-12-10 12:49 -->
 
 Where we left off:
 
@@ -30,7 +30,7 @@ or continue editor polish, per user direction.
 
 ## Ocelot Phase 5: website marketplace + support tickets, cross-platform CI
 
-- [ ] Add support ticket backend (Python Flask/FastAPI) with SQLite and email notification
+- [x] Add support ticket backend (Python Flask/FastAPI) with SQLite and email notification
 - [ ] Update static website to submit tickets via API and show status lookup
 - [ ] Update marketplace page to fetch real extension listings from registry API
 - [ ] Add Windows and macOS CI jobs to GitLab pipeline

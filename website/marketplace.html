@@ -9,6 +9,7 @@
       content="Browse extensions for Ocelot: VSCode-compatible packages imported to signed .ocx archives."
     />
     <link rel="stylesheet" href="styles.css" />
+    <script src="marketplace.js" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -82,54 +83,21 @@
 
       <section class="section" id="listings">
         <h2>Featured extensions</h2>
-        <div class="card-grid">
-          <div class="card">
-            <div class="card-meta">Languages · v0.1.0 · 12k installs</div>
-            <h3>Rust Analyzer Bridge</h3>
+        <div id="extension-search" class="field" hidden>
+          <label for="search">Search extensions</label>
+          <input
+            type="search"
+            id="search"
+            placeholder="Filter by name or category"
+          />
+        </div>
+        <div class="card-grid" id="extension-grid">
+          <!-- Extensions are loaded dynamically from the registry API. -->
+          <div class="card placeholder">
+            <div class="card-meta">Loading...</div>
+            <h3>Fetching extension registry</h3>
             <p>
-              Full <code>rust-analyzer</code> integration: diagnostics, inlay
-              hints, cargo targets, and macro expansion through the in-process
-              LSP client.
-            </p>
-          </div>
-          <div class="card">
-            <div class="card-meta">AI · v0.2.1 · 8.4k installs</div>
-            <h3>Local Copilot (Ollama)</h3>
-            <p>
-              Point the built-in assistant at a local Ollama server for offline
-              ghost-text completions and chat. No API key required.
-            </p>
-          </div>
-          <div class="card">
-            <div class="card-meta">Keymaps · v1.0.0 · 7.1k installs</div>
-            <h3>Modal Core</h3>
-            <p>
-              Extra VIM registers, text objects, and macros layered on top of
-              the built-in modal editing module.
-            </p>
-          </div>
-          <div class="card">
-            <div class="card-meta">Formatters · v0.4.0 · 5.6k installs</div>
-            <h3>Polyglot Format</h3>
-            <p>
-              Runs ruff, prettier, clang-format and rustfmt on save with a
-              single unified settings block.
-            </p>
-          </div>
-          <div class="card">
-            <div class="card-meta">Themes · v2.3.0 · 4.9k installs</div>
-            <h3>Paper Light Pack</h3>
-            <p>
-              Ten high-contrast light themes validated by the same contrast
-              checker used for the built-in palette set.
-            </p>
-          </div>
-          <div class="card">
-            <div class="card-meta">Remote · v0.1.0 · 3.2k installs</div>
-            <h3>SSH Workspace</h3>
-            <p>
-              Open and edit remote folders over SSH with server-side LSP and
-              file watching.
+              If this message persists, the registry endpoint is not yet live.
             </p>
           </div>
         </div>

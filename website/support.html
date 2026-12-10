@@ -9,6 +9,7 @@
       content="File a bug report or support ticket for Ocelot. Tickets are triaged by the maintainers."
     />
     <link rel="stylesheet" href="styles.css" />
+    <script src="support.js" defer></script>
   </head>
   <body>
     <header class="site-header">
@@ -43,7 +44,7 @@
 
       <section class="section">
         <h2>Open a ticket</h2>
-        <form class="form" action="#" method="post">
+        <form class="form" id="ticket-form">
           <div class="field-row">
             <div class="field">
               <label for="name">Your name</label>
@@ -79,39 +80,45 @@
           </div>
 
           <div class="field">
-            <label for="version">Ocelot version</label>
-            <p class="hint">
-              Found in Help → About, e.g. <code>0.1.0-preview</code>
-            </p>
+            <label for="subject">Summary</label>
             <input
               type="text"
-              id="version"
-              name="version"
-              placeholder="0.1.0-preview"
-            />
-          </div>
-
-          <div class="field">
-            <label for="title">Summary</label>
-            <input
-              type="text"
-              id="title"
-              name="title"
-              maxlength="120"
+              id="subject"
+              name="subject"
+              maxlength="200"
               required
             />
           </div>
 
           <div class="field">
-            <label for="details">Details</label>
+            <label for="description">Details</label>
             <p class="hint">
               For bugs: steps to reproduce, expected vs. actual behavior, OS,
               logs, and screenshots if available.
             </p>
-            <textarea id="details" name="details" required></textarea>
+            <textarea id="description" name="description" required></textarea>
           </div>
 
           <button class="btn btn-primary" type="submit">Submit ticket</button>
+          <p id="form-status" class="hint" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section class="section">
+        <h2>Look up a ticket</h2>
+        <form class="form" id="lookup-form">
+          <div class="field">
+            <label for="ticket-id">Ticket ID</label>
+            <input
+              type="text"
+              id="ticket-id"
+              name="ticket-id"
+              placeholder="T-XXXXXXXXXXXX"
+              required
+            />
+          </div>
+          <button class="btn" type="submit">Check status</button>
+          <div id="ticket-result" class="callout" hidden></div>
         </form>
       </section>
 
