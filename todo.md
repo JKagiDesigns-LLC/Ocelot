@@ -11,10 +11,15 @@ Completed work:
 - Editor polish: tree-sitter syntax highlighting (Rust/JS/TS/Python), native file open/save dialogs via `rfd`.
 - Support ticket polish: admin triage dashboard, bearer-token auth, SMTP notifications on new tickets/status changes/replies.
 - GitLab CI: added shared-runner Windows and macOS test jobs with `allow_failure: true`, fixed missing rustfmt/clippy in Linux jobs.
+- LSP integration and project workspace tree view:
+  - `ocelot_core::WorkspaceTree` scans directories and exposes file/dir entries.
+  - `ocelot_lsp::ServerManager` maps file extensions to language-server commands and maintains per-workspace LSP clients.
+  - `ocelot_gui` now has a left "Project" tree sidebar (File → Open Folder), LSP `didOpen` worker, and file-click opening.
+  - Fixed flaky broken-pipe failure in `phase3_integration` test.
 
 Remaining / deferred:
 
-- Full LSP server integration and project workspace tree view.
 - Wait for GitLab shared runners to confirm Windows/macOS jobs execute (currently pending/running; Linux jobs fixed).
+- Live diagnostics / completions from a real language server (stubbed until a server is installed/configured).
 
-Next user-decided step: continue with LSP integration / project workspace, or something else.
+Next user-decided step: continue with anything else.
