@@ -1,5 +1,5 @@
 # todo — Prepare the briefing for this request:
-<!-- hexiel: updated 2026-12-10 10:54 -->
+<!-- hexiel: updated 2026-12-10 10:59 -->
 
 <!-- where we left off: bash(git diff todo.md | head -40) — read(/mnt/storage/code/Public/Applications/hexiel/.gitlab-ci.yml) done: Here is the plan we prepared, with the research behind it. Language decision: Rust (not Python) I picked **Rust** for Ocelot. -->
 
@@ -25,7 +25,15 @@
 - [x] Update website to reference the known license and contributing guide
 - [x] ok make sure you update my neovim setup and vscode for using rust too in case I…
 - [x] Add Rust support to Neovim config (LSP, formatter, lint, keybindings)
-- [ ] Add Rust support to VSCode settings/extensions recommendations
+- [x] Add Rust support to VSCode settings/extensions recommendations
 - [x] Copy GitHub mirror variable approach from hexiel (GITHUB_MIRROR_TOKEN, HTTPS URL) into Ocelot pipeline
 - [x] Commit these setup changes and push
 - [x] Begin Phase 1: text buffer + LSP scaffolding
+
+## Ocelot Phase 1 continuation: LSP transport and client lifecycle
+
+- [x] Implement async JSON-RPC transport (stdio pipe, header parsing, message framing)
+- [x] Add Client struct that starts a server and sends initialize/shutdown
+- [x] Add LSP message types for initialize and didOpen/didChange
+- [ ] Wire Client tests against a mock server binary or stdio echo
+- [ ] Commit and push the end-to-end transport tests
