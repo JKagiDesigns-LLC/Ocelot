@@ -1,0 +1,19 @@
+# Ocelot website — static HTML on Hostinger
+RewriteEngine On
+RewriteCond %{HTTPS} off
+RewriteCond %{HTTP:X-Forwarded-Proto} !https
+RewriteRule ^(.*)$ https://%{HTTP_HOST}/$1 [L,R=301]
+
+RewriteCond %{HTTP_HOST} ^www\.ocelot-ide\.com [NC]
+RewriteRule ^(.*)$ https://ocelot-ide.com/$1 [L,R=301]
+
+# HTML5 push-state fallback for clean URLs
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^(.*)$ /index.html [L]
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options nosniff
+  Header always set X-Frame-Options DENY
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
