@@ -17,3 +17,10 @@ Remaining / deferred:
 - Full LSP server integration and project workspace tree view.
 
 Next user-decided step: continue with LSP integration / project workspace, or something else.
+
+## GitLab cross-platform shared runners for Windows and macOS
+
+- [ ] Add Windows and macOS test jobs to .gitlab-ci.yml using shared runner tags
+- [ ] Use allow_failure so pipeline stays green if runners disabled
+- [ ] Document runner enablement in comments
+- [ ] Commit and push; report if pipeline fails due to unavailable runners

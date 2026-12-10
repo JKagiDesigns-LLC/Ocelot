@@ -1,9 +1,23 @@
 # Ocelot pipeline: quality gates (format, lint, test, security) + GitHub mirror.
 # Local pre-commit hooks already enforce the same checks; CI just repeats them in
 # a clean container and mirrors the default branch to GitHub.
+#
+# Cross-platform shared runners:
+#   GitLab.com provides `saas-windows-medium-amd64` and `saas-macos-medium-m1`
+#   shared runner tags, but they may be disabled or rate-limited for a namespace.
+#   The Windows/macOS jobs below are marked `allow_failure: true` so an
+#   unavailable runner does not block the Linux test stage or the GitHub mirror.
+#   If your project does not have access, enable shared runners in
+#   Settings > CI/CD > Runners, or remove these jobs.
 stages:
   - test
   - deploy
+
+.format-lint-test: &rust_common
+  script:
+    - cargo fmt --all --check
+    - cargo clippy --all-targets -- -D warnings
+    - cargo test --all-targets
 
 format:
   stage: test
@@ -33,6 +47,31 @@ security:
   script:
     - gitleaks detect --no-git --source . --verbose
     - cargo audit
+
+# Shared-runner Windows job (best-effort). Requires shared runners to be enabled
+# in the GitLab project. If the runner tag is not available the job is allowed to
+# fail without blocking deploy.
+test-windows:
+  stage: test
+  tags:
+    - saas-windows-medium-amd64
+  before_script:
+    - rustup default stable
+  script:
+    - cargo test --all-targets
+  allow_failure: true
+
+# Shared-runner macOS job (best-effort). Same notes as test-windows.
+test-macos:
+  stage: test
+  tags:
+    - saas-macos-medium-m1
+  before_script:
+    - rustup target add x86_64-apple-darwin
+    - rustup target add aarch64-apple-darwin
+  script:
+    - cargo test --all-targets
+  allow_failure: true
 
 # Mirror to GitHub: every push to the default branch and every release tag is
 # pushed on to github.com/JKagiDesigns-LLC/Ocelot. Non-forced, so a diverged
