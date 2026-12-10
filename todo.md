@@ -26,7 +26,7 @@ Remaining / deferred:
 
 Next user-decided step: continue with anything else.
 
-- [~] Prepare the briefing for this request:
+- [x] Prepare the briefing for this request:
 
 ## Build cross-platform installers
 
@@ -34,3 +34,8 @@ Next user-decided step: continue with anything else.
 - [x] Add platform assets (desktop, plist, icons, NSIS script, bundle structure)
 - [x] Wire package job into .gitlab-ci.yml and release workflow
 - [x] Build and test Linux installer locally
+
+## Deploy Ocelot website and publish jkd-website apps update
+
+- [ ] Deploy Ocelot website to ocelot-ide.com via Hostinger FTPS
+- [ ] Build and deploy jkd-website with Ocelot added to apps list
