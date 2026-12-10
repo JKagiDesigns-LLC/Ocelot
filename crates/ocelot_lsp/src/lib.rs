@@ -1,14 +1,6 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! LSP client: JSON-RPC framing, transport, and client lifecycle.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod jsonrpc;
+pub mod transport;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use jsonrpc::{Message, Request, Response};

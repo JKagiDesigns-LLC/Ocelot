@@ -1,14 +1,5 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Core editor engine: text buffer, coordinates, and change primitives.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod buffer;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use buffer::{Buffer, Position, Range, TextEdit};
