@@ -182,8 +182,4 @@ fn run(program: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>
     }
 }
 
-const ICON_SVG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="4" fill="rgb(30,30,46)"/>
-  <text x="16" y="22" font-size="14" text-anchor="middle" fill="rgb(137,180,250)" font-family="monospace">O</text>
-</svg>"#;
+const ICON_SVG: &str = include_str!("../assets/logo.svg");
