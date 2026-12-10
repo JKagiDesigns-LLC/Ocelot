@@ -1,14 +1,7 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Native GUI shell for Ocelot, built on egui/eframe.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod app;
+pub mod shell;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use app::OcelotApp;
+pub use shell::Shell;

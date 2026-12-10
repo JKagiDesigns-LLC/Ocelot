@@ -6,3 +6,6 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+eframe = { version = "0.30.0", features = ["default"] }
+egui = { version = "0.30.0", features = ["default"] }
+ocelot_core = { version = "0.1.0", path = "../ocelot_core" }

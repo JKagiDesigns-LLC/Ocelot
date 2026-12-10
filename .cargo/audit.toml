@@ -1,0 +1,8 @@
+[advisories]
+# Transitive vulnerabilities blocked by eframe 0.30's dependency on zbus_xml ^0.30.
+# Upgrading requires eframe >=0.38 which needs Rust 1.95+, so we pin eframe 0.30 for
+# Rust 1.80 compatibility and ignore these until the GUI toolkit is upgraded.
+ignore = [
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]

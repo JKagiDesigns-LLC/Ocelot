@@ -1,7 +1,7 @@
 # todo — Prepare the briefing for this request:
-<!-- hexiel: updated 2026-12-10 10:59 -->
+<!-- hexiel: updated 2026-12-10 11:09 -->
 
-<!-- where we left off: bash(git diff todo.md | head -40) — read(/mnt/storage/code/Public/Applications/hexiel/.gitlab-ci.yml) done: Here is the plan we prepared, with the research behind it. Language decision: Rust (not Python) I picked **Rust** for Ocelot. -->
+<!-- where we left off: done: All todo steps are complete. Summary of this batch: **Neovim** `rust-analyzer`, rustfmt, clippy on save, rust treesitter, rust conform formatting configured in `~/.config/nvim/lua/plugins/lsp.lua`, -->
 
 - [x] Prepare the briefing for this request:
 - [x] 1. Write VSCode/competitor feature research doc
@@ -29,11 +29,17 @@
 - [x] Copy GitHub mirror variable approach from hexiel (GITHUB_MIRROR_TOKEN, HTTPS URL) into Ocelot pipeline
 - [x] Commit these setup changes and push
 - [x] Begin Phase 1: text buffer + LSP scaffolding
-
-## Ocelot Phase 1 continuation: LSP transport and client lifecycle
-
 - [x] Implement async JSON-RPC transport (stdio pipe, header parsing, message framing)
 - [x] Add Client struct that starts a server and sends initialize/shutdown
 - [x] Add LSP message types for initialize and didOpen/didChange
-- [ ] Wire Client tests against a mock server binary or stdio echo
-- [ ] Commit and push the end-to-end transport tests
+- [x] Wire Client tests against a mock server binary or stdio echo
+- [x] Commit and push the end-to-end transport tests
+- [x] Research and select egui crate version compatible with Rust 1.80
+- [ ] Add ocelot_gui dependencies and minimal event loop window
+- [ ] Create central panel with mock tab bar and status bar
+- [x] Integrate ocelot_core buffer display read-only view
+- [ ] Add smoke test that opens and closes window headlessly or via mock context
+- [ ] Commit and push GUI scaffolding
+ read-only view
+- [ ] Add smoke test that opens and closes window headlessly or via mock context
+- [ ] Commit and push GUI scaffolding
