@@ -27,6 +27,7 @@ import aiosqlite
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, EmailStr, Field
+from telemetry import router as telemetry_router
 
 DATABASE: Path = Path(os.environ.get("OCELOT_SUPPORT_DB", "support.db")).resolve()
 ADMIN_TOKEN = os.environ.get("OCELOT_ADMIN_TOKEN", "")
@@ -121,6 +122,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(title="Ocelot Support", lifespan=lifespan)
+app.include_router(telemetry_router)
 
 
 def now_iso() -> str:

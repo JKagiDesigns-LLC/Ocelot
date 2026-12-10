@@ -9,6 +9,8 @@ use ocelot_core::{
 
 use crate::ai_worker::AiWorker;
 use crate::lsp_worker::LspWorker;
+use crate::scm_panel::ScmPanel;
+use crate::telemetry::{TelemetryConfig, TelemetryWorker};
 use crate::tree_panel::TreePanel;
 
 /// Top-level Ocelot application state.
@@ -29,7 +31,11 @@ pub struct OcelotApp {
     file_path: Option<std::path::PathBuf>,
     workspace_root: Option<std::path::PathBuf>,
     tree_panel: TreePanel,
+    scm_panel: Option<ScmPanel>,
+    show_scm: bool,
     lsp_worker: LspWorker,
+    telemetry: TelemetryWorker,
+    enable_telemetry: bool,
 }
 
 impl Default for OcelotApp {
@@ -60,7 +66,11 @@ impl OcelotApp {
             file_path: None,
             workspace_root: None,
             tree_panel: TreePanel::new(),
+            scm_panel: None,
+            show_scm: false,
             lsp_worker: LspWorker::new(),
+            telemetry: TelemetryWorker::new(TelemetryConfig::default()),
+            enable_telemetry: true,
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -123,6 +133,17 @@ impl OcelotApp {
             }
         }
 
+        if self.enable_telemetry {
+            self.telemetry.record(crate::telemetry::TelemetryEvent {
+                app_version: env!("CARGO_PKG_VERSION").to_string(),
+                event_type: "app.ui_tick".to_string(),
+                payload: serde_json::json!({"theme": self.settings.theme}),
+                user_id: None,
+                session_id: None,
+                platform: Some(std::env::consts::OS.to_string()),
+            });
+        }
+
         egui::TopBottomPanel::top("menu_bar").show_inside(ui, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
@@ -183,6 +204,19 @@ impl OcelotApp {
                           self.status = "AI completion requested".to_string();
                           self.ai_pending = true;
                       }
+                });
+                ui.menu_button("View", |ui| {
+                    if ui
+                        .selectable_label(self.show_scm, "Source Control")
+                        .clicked()
+                    {
+                        self.show_scm = !self.show_scm;
+                        if self.show_scm {
+                            if let Some(root) = self.workspace_root.as_ref() {
+                                self.scm_panel = Some(ScmPanel::new(&root.display().to_string()));
+                            }
+                        }
+                    }
                 });
                 ui.menu_button("Preferences", |ui| {
                     let mut theme_ids: Vec<String> =
@@ -258,6 +292,14 @@ impl OcelotApp {
             egui::SidePanel::left("project_tree").show_inside(ui, |ui| {
                 if let Some(path) = self.tree_panel.show_inside(ui) {
                     self.load_file(&path);
+                }
+            });
+        }
+
+        if self.show_scm {
+            egui::SidePanel::left("scm_panel").show_inside(ui, |ui| {
+                if let Some(scm) = self.scm_panel.as_mut() {
+                    scm.ui(ui);
                 }
             });
         }

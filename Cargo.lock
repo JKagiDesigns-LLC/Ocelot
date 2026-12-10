@@ -2544,6 +2544,7 @@ dependencies = [
  "ocelot_core",
  "ocelot_extension_host",
  "ocelot_lsp",
+ "reqwest",
  "rfd",
  "serde_json",
  "tokio",

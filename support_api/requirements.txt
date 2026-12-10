@@ -3,5 +3,6 @@ uvicorn[standard]>=0.32
 aiosqlite>=0.20
 pydantic[email]>=2.0
 aiosmtplib>=5.1
+psycopg[binary]>=3.2
 pytest
 httpx
