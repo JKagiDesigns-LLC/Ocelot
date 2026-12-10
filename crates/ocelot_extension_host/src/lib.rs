@@ -5,7 +5,9 @@
 //!
 //! This crate contains:
 //! - [`vscode_api`] — the `vscode.*` compatibility shim surface,
-//! - [`sandbox`] — child-process isolation for extension code,
+//! - [`sandbox`] — child-process isolation for extension code
+//!   ([`sandbox::Sandbox`] raw pipes, [`sandbox::HostProcess`] JSON-RPC
+//!   worker with a scrubbed environment),
 //! - [`ocx`] — the first-party `.ocx` package manifest/importer,
 //! - [`marketplace`] — registry client (search/install/update),
 //! - [`ExtensionHost`] — manager for active extension sandboxes.
@@ -15,7 +17,11 @@ pub mod ocx;
 pub mod sandbox;
 pub mod vscode_api;
 
-use sandbox::Sandbox;
+pub use marketplace::{MarketplaceError, Registry, RegistryManifest, SearchResult};
+pub use ocx::{import, read_manifest, ExtensionManifest, OcxError, Provenance};
+pub use sandbox::{HostProcess, Sandbox, SandboxError};
+pub use vscode_api::{commands, languages, window, workspace, TextDocument};
+
 use std::collections::HashMap;
 
 /// Manages the lifecycle of installed extensions.
