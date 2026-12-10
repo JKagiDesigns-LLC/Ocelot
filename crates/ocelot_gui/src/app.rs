@@ -3,8 +3,8 @@
 use eframe::egui;
 use ocelot_ai::AiRouter;
 use ocelot_core::{
-    theme::Color, Action, Buffer, EditorSettings, InputMode, KeyChord, KeyCode, Keymap,
-    ThemeRegistry, VimKeymap, VscodeKeymap,
+    highlight_text_for_path, theme::Color, Action, Buffer, EditorSettings, InputMode, KeyChord,
+    KeyCode, Keymap, ThemeRegistry, VimKeymap, VscodeKeymap,
 };
 
 /// Top-level Ocelot application state.
@@ -19,7 +19,9 @@ pub struct OcelotApp {
     ai_router: AiRouter,
     ai_chat_input: String,
     ai_chat_history: Vec<(String, String)>,
-    show_ai_panel: bool,
+    ai_suggestion: String,
+    ai_pending: bool,
+    file_path: Option<std::path::PathBuf>,
 }
 
 impl Default for OcelotApp {
@@ -42,7 +44,9 @@ impl OcelotApp {
             ai_router: AiRouter::new(),
             ai_chat_input: String::new(),
             ai_chat_history: Vec::new(),
-            show_ai_panel: false,
+            ai_suggestion: String::new(),
+            ai_pending: false,
+            file_path: None,
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -66,7 +70,7 @@ impl OcelotApp {
         let _ = self.ai_router.is_empty();
         let _ = self.ai_chat_input.len();
         let _ = self.ai_chat_history.len();
-        let _ = self.show_ai_panel;
+        let show_ai_panel = !self.ai_chat_history.is_empty() || !self.ai_chat_input.is_empty();
 
         egui::TopBottomPanel::top("menu_bar").show_inside(ui, |ui| {
             egui::menu::bar(ui, |ui| {
@@ -76,7 +80,31 @@ impl OcelotApp {
                         self.status = "New file".to_string();
                     }
                     if ui.button("Open").clicked() {
-                        self.status = "Open not yet implemented".to_string();
+                        if let Some(path) = rfd::FileDialog::new().pick_file() {
+                            if let Ok(text) = std::fs::read_to_string(&path) {
+                                self.buffer = Buffer::new(text);
+                                self.file_path = Some(path);
+                                self.status = "File opened".to_string();
+                            } else {
+                                self.status = "Failed to read file".to_string();
+                            }
+                        }
+                    }
+                    if ui.button("Save").clicked() {
+                        if let Some(path) = &self.file_path {
+                            if let Err(e) = std::fs::write(path, self.buffer.text()) {
+                                self.status = format!("Failed to save: {e}");
+                            } else {
+                                self.status = format!("Saved {}", path.display());
+                            }
+                        } else if let Some(path) = rfd::FileDialog::new().save_file() {
+                            if let Err(e) = std::fs::write(&path, self.buffer.text()) {
+                                self.status = format!("Failed to save: {e}");
+                            } else {
+                                self.file_path = Some(path);
+                                self.status = "Saved".to_string();
+                            }
+                        }
                     }
                     if ui.button("Save settings").clicked() {
                         if let Some(path) = EditorSettings::user_file() {
@@ -90,11 +118,12 @@ impl OcelotApp {
                     }
                 });
                 ui.menu_button("AI", |ui| {
-                    if ui.button("Toggle AI panel").clicked() {
-                        self.show_ai_panel = !self.show_ai_panel;
-                    }
                     if ui.button("Ask AI: explain selection").clicked() {
                         self.status = "AI explain requested (Phase 4)".to_string();
+                    }
+                    if ui.button("AI ghost completion").clicked() {
+                        self.status = "AI completion requested".to_string();
+                        self.ai_pending = true;
                     }
                 });
                 ui.menu_button("Preferences", |ui| {
@@ -141,7 +170,7 @@ impl OcelotApp {
             });
         });
 
-        if self.show_ai_panel {
+        if show_ai_panel {
             egui::SidePanel::right("ai_panel").show_inside(ui, |ui| {
                 ui.heading("AI Assistant");
                 ui.separator();
@@ -169,12 +198,26 @@ impl OcelotApp {
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let text = self.buffer.text();
-                ui.add(
-                    egui::TextEdit::multiline(&mut text.as_str())
+                let mut text = self.buffer.text();
+                let prev_len = text.len();
+                let response = ui.add(
+                    egui::TextEdit::multiline(&mut text)
                         .desired_width(f32::INFINITY)
                         .font(egui::TextStyle::Monospace),
                 );
+                if text.len() != prev_len || response.changed() {
+                    self.buffer = Buffer::new(text);
+                    if let Some(path) = &self.file_path {
+                        let _highlights = highlight_text_for_path(path, &self.buffer.text());
+                    }
+                }
+                if !self.ai_suggestion.is_empty() && !self.ai_pending {
+                    ui.label(
+                        egui::RichText::new(&self.ai_suggestion)
+                            .monospace()
+                            .color(egui::Color32::GRAY),
+                    );
+                }
             });
         });
     }

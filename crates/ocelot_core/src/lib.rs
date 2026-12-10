@@ -3,6 +3,7 @@
 pub mod buffer;
 pub mod keymap;
 pub mod settings;
+pub mod syntax;
 pub mod theme;
 
 pub use buffer::{Buffer, Position, Range, TextEdit};
@@ -10,4 +11,5 @@ pub use keymap::{
     Action, InputMode, KeyBinding, KeyChord, KeyCode, Keymap, VimKeymap, VscodeKeymap,
 };
 pub use settings::{EditorSettings, KeyBindingOverride, SettingsError};
+pub use syntax::{highlight_text_for_path, HighlightKind, HighlightSpan, Highlighter};
 pub use theme::{ThemeColors, ThemeRegistry};

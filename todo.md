@@ -44,3 +44,10 @@ Next step per user direction.
 - [x] Add release packaging (zip/tar) and artifact upload
 - [x] Update website download links to reference release artifacts
 - [ ] Commit and push release workflow
+
+## Editor polish: AI completions, tree-sitter highlighting, file dialogs
+
+- [ ] Wire real AI inline ghost completions in the editor buffer
+- [ ] Add tree-sitter syntax highlighting crate and hook into GUI
+- [ ] Implement file open/save dialogs via rfd and project workspace browsing
+- [ ] Commit and push editor polish
