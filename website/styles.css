@@ -174,11 +174,23 @@ ul.feature-list li::before {
 
 .hero {
   text-align: center;
-  padding: 56px 0 48px;
+  padding: 48px 24px 44px;
   background: linear-gradient(180deg, var(--bg-alt) 0%, var(--bg) 100%);
   border: 1px solid var(--border);
   border-radius: 6px;
   margin-bottom: 48px;
+}
+
+.hero .hero-badge {
+  display: inline-block;
+  color: var(--success);
+  border: 1px solid var(--success);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  margin-bottom: 16px;
 }
 
 .hero h1 {
@@ -199,6 +211,31 @@ ul.feature-list li::before {
   gap: 16px;
   justify-content: center;
   flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.hero .hero-highlights {
+  display: flex;
+  gap: 12px 24px;
+  justify-content: center;
+  flex-wrap: wrap;
+  list-style: none;
+  font-size: 0.9rem;
+  color: var(--text-dim);
+}
+
+.hero .hero-highlights li {
+  position: relative;
+  padding-left: 18px;
+}
+
+.hero .hero-highlights li::before {
+  content: "●";
+  color: var(--accent);
+  position: absolute;
+  left: 0;
+  font-size: 0.65rem;
+  top: 0.35em;
 }
 
 /* Buttons */
