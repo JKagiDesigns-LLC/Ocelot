@@ -135,13 +135,29 @@ impl Buffer {
     }
 
     /// Convert a UTF-16 code-unit offset into a (line, column) position in the buffer.
+    ///
+    /// LSP positions are measured in UTF-16 code units, so this counts the number
+    /// of UTF-16 code units preceding the offset on each line.
     pub fn position_of_utf16_offset(&self, offset: usize) -> Position {
-        let rope_len = self.rope.len_bytes();
-        if rope_len == 0 {
+        if self.is_empty() {
             return Position { line: 0, column: 0 };
         }
-        let byte_offset = offset.min(rope_len);
-        self.position_of_offset(byte_offset)
+        let byte_offset = offset.min(self.rope.len_bytes());
+        let line = self.rope.byte_to_line(byte_offset);
+        let line_start_byte = self.rope.line_to_byte(line);
+        let line_slice = self.rope.line(line);
+        let line_text = line_slice.to_string();
+        let content_end = if line_text.ends_with("\r\n") {
+            line_text.len() - 2
+        } else if line_text.ends_with('\n') {
+            line_text.len() - 1
+        } else {
+            line_text.len()
+        };
+        let col_byte = byte_offset - line_start_byte;
+        let safe_col = col_byte.min(content_end);
+        let column = line_text[..safe_col].encode_utf16().count();
+        Position { line, column }
     }
 
     /// True if the buffer ends with an opening brace on the current line.
@@ -448,6 +464,49 @@ mod tests {
         let b = Buffer::new("Hello World HELLO");
         let matches = b.find_matches("hello");
         assert_eq!(matches.len(), 2);
+    }
+
+    #[test]
+    fn position_of_utf16_offset_ascii() {
+        let b = Buffer::new("ab\ncd\n");
+        assert_eq!(
+            b.position_of_utf16_offset(0),
+            Position { line: 0, column: 0 }
+        );
+        assert_eq!(
+            b.position_of_utf16_offset(1),
+            Position { line: 0, column: 1 }
+        );
+        assert_eq!(
+            b.position_of_utf16_offset(3),
+            Position { line: 1, column: 0 }
+        );
+        assert_eq!(
+            b.position_of_utf16_offset(4),
+            Position { line: 1, column: 1 }
+        );
+    }
+
+    #[test]
+    fn position_of_utf16_offset_counts_surrogate_pairs() {
+        // "𝄞" is U+1D11E and encodes as a UTF-16 surrogate pair (2 code units).
+        let b = Buffer::new("a𝄞b\n");
+        assert_eq!(
+            b.position_of_utf16_offset(0),
+            Position { line: 0, column: 0 }
+        );
+        assert_eq!(
+            b.position_of_utf16_offset(1),
+            Position { line: 0, column: 1 }
+        );
+        assert_eq!(
+            b.position_of_utf16_offset(5),
+            Position { line: 0, column: 3 }
+        );
+        assert_eq!(
+            b.position_of_utf16_offset(6),
+            Position { line: 0, column: 4 }
+        );
     }
 
     #[test]

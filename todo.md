@@ -163,3 +163,10 @@ Done earlier today:
 - [x] Wire undo/redo to buffer in active pane
 - [x] Add tests for undo/redo helpers if pure
 - [x] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: remaining major gaps
+
+- [x] Implement horizontal split orientation for editor panes
+- [x] Implement fine cursor-position LSP requests (send accurate UTF-16 position)
+- [ ] Wire real debug adapter protocol (launch, breakpoints, threads, variables)
+- [ ] Run pre-commit gate and commit/push each feature
