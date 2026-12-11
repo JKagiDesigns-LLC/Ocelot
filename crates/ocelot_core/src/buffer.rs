@@ -204,6 +204,53 @@ impl Buffer {
     pub fn rope(&self) -> &Rope {
         &self.rope
     }
+
+    /// Find all byte-offset occurrences of `query` in the buffer, case-insensitive.
+    /// Returns a sorted vector of (start, end) byte ranges.
+    pub fn find_matches(&self, query: &str) -> Vec<(Offset, Offset)> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let text = self.text();
+        let lowered_query = query.to_lowercase();
+        let lowered_text = text.to_lowercase();
+        let mut matches = Vec::new();
+        let mut start = 0;
+        while let Some(pos) = lowered_text[start..].find(&lowered_query) {
+            let match_start = start + pos;
+            let match_end = match_start + lowered_query.len();
+            // Map from lowered-text offsets back to the original UTF-8 byte offsets.
+            let original_start = text[..match_start].chars().count();
+            let original_end = text[..match_end].chars().count();
+            let start_byte = self.rope.char_to_byte(original_start);
+            let end_byte = self.rope.char_to_byte(original_end);
+            matches.push((start_byte, end_byte));
+            start = match_end.max(start + 1);
+        }
+        matches
+    }
+
+    /// Replace every occurrence of `find` with `replace` in the buffer.
+    pub fn replace_all(&mut self, find: &str, replace: &str) {
+        if find.is_empty() {
+            return;
+        }
+        let matches = self.find_matches(find);
+        if matches.is_empty() {
+            return;
+        }
+        let mut edits: Vec<TextEdit> = matches
+            .into_iter()
+            .map(|(start, end)| TextEdit {
+                range: Range {
+                    start: self.position_of_offset(start),
+                    end: self.position_of_offset(end),
+                },
+                new_text: replace.to_string(),
+            })
+            .collect();
+        self.apply_edits(&mut edits);
+    }
 }
 
 #[cfg(test)]
@@ -281,5 +328,46 @@ mod tests {
             },
         ];
         std::panic::catch_unwind(move || b.apply_edits(&mut edits)).unwrap_err();
+    }
+
+    #[test]
+    fn find_matches_empty_query_returns_nothing() {
+        let b = Buffer::new("hello world");
+        assert!(b.find_matches("").is_empty());
+    }
+
+    #[test]
+    fn find_matches_single_match() {
+        let b = Buffer::new("hello world");
+        let matches = b.find_matches("world");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(&b.text()[matches[0].0..matches[0].1], "world");
+    }
+
+    #[test]
+    fn find_matches_case_insensitive() {
+        let b = Buffer::new("Hello World HELLO");
+        let matches = b.find_matches("hello");
+        assert_eq!(matches.len(), 2);
+    }
+
+    #[test]
+    fn find_matches_no_match() {
+        let b = Buffer::new("hello world");
+        assert!(b.find_matches("foo").is_empty());
+    }
+
+    #[test]
+    fn replace_all_replaces_all_occurrences() {
+        let mut b = Buffer::new("foo bar foo baz foo");
+        b.replace_all("foo", "qux");
+        assert_eq!(b.text(), "qux bar qux baz qux");
+    }
+
+    #[test]
+    fn replace_all_empty_find_is_noop() {
+        let mut b = Buffer::new("hello world");
+        b.replace_all("", "x");
+        assert_eq!(b.text(), "hello world");
     }
 }

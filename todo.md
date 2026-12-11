@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: done: All todo items are complete. `KITHLY_DB_*` env vars added to production `.env.forVPS`. Redeployed jkd-ops with the dockge2 overlay. Verified login returns a 15-min JWT and -->
+<!-- where we left off: done: Briefing: Ocelot 1-for-1 VS Code feature parity Repo: `/mnt/storage/code/Public/Applications/ocelot` (Rust workspace, branch `main`, HEAD `6904d897ad3a`, dirty file). Prior turn already delivered full -->
 
 Current batch:
 
@@ -37,4 +37,13 @@ Done earlier today:
 - [x] Implement remaining source-control features (diff, commit, branch, push/pull, etc.)
 - [x] Add proper SEO to Ocelot website
 - [x] Add geo/localization to Ocelot website
-- [ ] Run lint/format/tests and commit/push
+- [x] Run lint/format/tests and commit/push
+- [x] Prepare the briefing for this request:
+
+## Ocelot VS Code 1:1 parity
+
+- [x] Inventory current Ocelot features vs VS Code
+- [x] Prioritize missing VS Code features with user-visible gaps
+- [x] Implement top-priority missing features
+- [x] Add tests for new features
+- [ ] Run pre-commit gate and deploy/commit

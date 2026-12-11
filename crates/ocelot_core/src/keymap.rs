@@ -139,6 +139,18 @@ impl VscodeKeymap {
                     context: None,
                     action: Action::Command("workbench.action.zoomOut".to_string()),
                 },
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 'f')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.find".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, 'h')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.replaceInFiles".to_string()),
+                },
             ],
         }
     }

@@ -4,7 +4,7 @@ use eframe::egui;
 use ocelot_ai::{AiProviderKind, AiRouter, CompletionRequest};
 use ocelot_core::{
     highlight_text_for_path, theme::Color, Action, Buffer, EditorSettings, InputMode, KeyChord,
-    KeyCode, Keymap, ThemeRegistry, VimKeymap, VscodeKeymap,
+    KeyCode, Keymap, Range, TextEdit, ThemeRegistry, VimKeymap, VscodeKeymap,
 };
 
 use crate::ai_worker::AiWorker;
@@ -36,6 +36,12 @@ pub struct OcelotApp {
     lsp_worker: LspWorker,
     telemetry: TelemetryWorker,
     enable_telemetry: bool,
+    show_command_palette: bool,
+    command_palette_filter: String,
+    show_find_replace: bool,
+    find_text: String,
+    replace_text: String,
+    find_current: usize,
 }
 
 impl Default for OcelotApp {
@@ -71,6 +77,12 @@ impl OcelotApp {
             lsp_worker: LspWorker::new(),
             telemetry: TelemetryWorker::new(TelemetryConfig::default()),
             enable_telemetry: true,
+            show_command_palette: false,
+            command_palette_filter: String::new(),
+            show_find_replace: false,
+            find_text: String::new(),
+            replace_text: String::new(),
+            find_current: 0,
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -304,6 +316,10 @@ impl OcelotApp {
             });
         }
 
+        if self.show_find_replace {
+            self.render_find_replace_bar(ui);
+        }
+
         egui::CentralPanel::default().show_inside(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let mut text = self.buffer.text();
@@ -315,6 +331,7 @@ impl OcelotApp {
                 );
                 if text.len() != prev_len || response.changed() {
                     self.buffer = Buffer::new(text);
+                    self.find_current = 0;
                     if let Some(path) = &self.file_path {
                         let _highlights = highlight_text_for_path(path, &self.buffer.text());
                     }
@@ -328,6 +345,10 @@ impl OcelotApp {
                 }
             });
         });
+
+        if self.show_command_palette {
+            self.render_command_palette(ui);
+        }
     }
 
     /// Handle an egui raw input event for keybindings.
@@ -406,8 +427,157 @@ impl OcelotApp {
             }
             Action::Command(cmd) => {
                 self.status = format!("Command: {cmd}");
+                match cmd.as_str() {
+                    "workbench.action.files.newUntitledFile" => {
+                        self.buffer = Buffer::new("");
+                        self.file_path = None;
+                    }
+                    "workbench.action.files.openFile" => {
+                        if let Some(path) = rfd::FileDialog::new().pick_file() {
+                            self.load_file(&path);
+                        }
+                    }
+                    "workbench.action.files.save" => self.save_current_file(),
+                    "workbench.action.showCommands" => {
+                        self.show_command_palette = true;
+                        self.command_palette_filter.clear();
+                    }
+                    "workbench.action.find" => {
+                        self.show_find_replace = true;
+                        self.find_current = 0;
+                    }
+                    "workbench.action.replaceInFiles" => {
+                        self.show_find_replace = true;
+                        self.find_current = 0;
+                    }
+                    "workbench.action.quit" => {}
+                    "ocelot.action.toggleScm" => {
+                        self.show_scm = !self.show_scm;
+                        if self.show_scm {
+                            if let Some(root) = self.workspace_root.as_ref() {
+                                self.scm_panel = Some(ScmPanel::new(&root.display().to_string()));
+                            }
+                        }
+                    }
+                    "ocelot.action.refreshScm" => {
+                        if let Some(scm) = self.scm_panel.as_mut() {
+                            scm.refresh();
+                        }
+                    }
+                    "ocelot.action.toggleAi" => {}
+                    _ => {}
+                }
             }
         }
+    }
+
+    fn save_current_file(&mut self) {
+        if let Some(path) = &self.file_path {
+            if let Err(e) = std::fs::write(path, self.buffer.text()) {
+                self.status = format!("Failed to save: {e}");
+            } else {
+                self.status = format!("Saved {}", path.display());
+            }
+        } else if let Some(path) = rfd::FileDialog::new().save_file() {
+            if let Err(e) = std::fs::write(&path, self.buffer.text()) {
+                self.status = format!("Failed to save: {e}");
+            } else {
+                self.file_path = Some(path);
+                self.status = "Saved".to_string();
+            }
+        }
+    }
+
+    /// Renders a VS Code-style command palette modal.
+    fn render_command_palette(&mut self, ui: &mut egui::Ui) {
+        let commands = [
+            ("New File", "workbench.action.files.newUntitledFile"),
+            ("Open File", "workbench.action.files.openFile"),
+            ("Save", "workbench.action.files.save"),
+            ("Toggle Source Control", "ocelot.action.toggleScm"),
+            ("Refresh Source Control", "ocelot.action.refreshScm"),
+            ("Toggle Find/Replace", "workbench.action.find"),
+            ("Toggle Command Palette", "workbench.action.showCommands"),
+        ];
+        let available: Vec<&(&str, &str)> = commands
+            .iter()
+            .filter(|(label, _)| {
+                label
+                    .to_lowercase()
+                    .contains(&self.command_palette_filter.to_lowercase())
+            })
+            .collect();
+
+        egui::Window::new("Command Palette")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 80.0))
+            .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(">");
+                    ui.text_edit_singleline(&mut self.command_palette_filter);
+                });
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for (label, cmd) in available {
+                            if ui.selectable_label(false, *label).clicked() {
+                                self.show_command_palette = false;
+                                self.apply_action(Action::Command(cmd.to_string()));
+                            }
+                        }
+                    });
+                if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.show_command_palette = false;
+                }
+            });
+    }
+
+    /// Renders the find/replace bar above the editor.
+    fn render_find_replace_bar(&mut self, ui: &mut egui::Ui) {
+        let matches = self.buffer.find_matches(&self.find_text);
+        let match_count = matches.len();
+        let current = if match_count == 0 {
+            0
+        } else {
+            self.find_current + 1
+        };
+
+        egui::TopBottomPanel::top("find_replace_bar").show_inside(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Find:");
+                ui.text_edit_singleline(&mut self.find_text);
+                ui.label("Replace:");
+                ui.text_edit_singleline(&mut self.replace_text);
+                if ui.button("Find Next").clicked() && !matches.is_empty() {
+                    self.find_current = (self.find_current + 1) % matches.len();
+                }
+                if ui.button("Find Previous").clicked() && !matches.is_empty() {
+                    self.find_current = (self.find_current + matches.len() - 1) % matches.len();
+                }
+                if ui.button("Replace").clicked() && !self.find_text.is_empty() {
+                    if let Some((start, end)) = matches.get(self.find_current) {
+                        let edit = TextEdit {
+                            range: Range {
+                                start: self.buffer.position_of_offset(*start),
+                                end: self.buffer.position_of_offset(*end),
+                            },
+                            new_text: self.replace_text.clone(),
+                        };
+                        self.buffer.apply_edit(&edit);
+                        self.find_current = self.find_current.min(matches.len().saturating_sub(2));
+                    }
+                }
+                if ui.button("Replace All").clicked() && !self.find_text.is_empty() {
+                    self.buffer.replace_all(&self.find_text, &self.replace_text);
+                    self.find_current = 0;
+                }
+                ui.label(format!("{}/{}", current, match_count));
+                if ui.button("✕").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.show_find_replace = false;
+                }
+            });
+        });
     }
 
     fn apply_keymap(&mut self) {
