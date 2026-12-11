@@ -168,5 +168,5 @@ Done earlier today:
 
 - [x] Implement horizontal split orientation for editor panes
 - [x] Implement fine cursor-position LSP requests (send accurate UTF-16 position)
-- [ ] Wire real debug adapter protocol (launch, breakpoints, threads, variables)
-- [ ] Run pre-commit gate and commit/push each feature
+- [x] Wire real debug adapter protocol (launch, breakpoints, threads, variables)
+- [x] Run pre-commit gate and commit/push each feature

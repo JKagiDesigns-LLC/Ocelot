@@ -32,3 +32,37 @@ pub struct DebugEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<serde_json::Value>,
 }
+
+/// A single breakpoint location.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Breakpoint {
+    pub source: String,
+    pub line: u32,
+}
+
+/// Launch configuration for a debug session.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LaunchConfig {
+    pub adapter_path: String,
+    #[serde(default)]
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+}
+
+impl LaunchConfig {
+    /// Parse a launch configuration from JSON text.
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(text)
+    }
+}
+
+/// Summary state returned after launching and initializing an adapter.
+#[derive(Clone, Debug, Default)]
+pub struct DebugSessionInfo {
+    pub adapter_path: String,
+    pub program: String,
+    pub breakpoints: Vec<Breakpoint>,
+}

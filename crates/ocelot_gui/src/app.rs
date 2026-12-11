@@ -70,6 +70,8 @@ pub struct OcelotApp {
     debug_config: String,
     debug_running: bool,
     debug_status: String,
+    breakpoints:
+        std::collections::HashMap<std::path::PathBuf, Vec<ocelot_debug::message::Breakpoint>>,
     hover_text: Option<String>,
     completion_items: Vec<CompletionItem>,
     cursors: CursorSet,
@@ -203,6 +205,7 @@ impl OcelotApp {
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
+            breakpoints: std::collections::HashMap::new(),
             hover_text: None,
             completion_items: Vec::new(),
             cursors: CursorSet::single(Position { line: 0, column: 0 }),
@@ -1655,22 +1658,39 @@ impl OcelotApp {
     }
 
     fn start_debugging(&mut self) {
-        let path = std::path::PathBuf::from(&self.debug_config);
-        if !path.is_file() {
-            self.debug_status = format!("Adapter not found: {}", path.display());
+        let config = match ocelot_debug::message::LaunchConfig::from_json(&self.debug_config) {
+            Ok(c) => c,
+            Err(e) => {
+                self.debug_status = format!("Invalid launch config: {e}");
+                self.status = self.debug_status.clone();
+                return;
+            }
+        };
+        let adapter = std::path::PathBuf::from(&config.adapter_path);
+        if !adapter.is_file() {
+            self.debug_status = format!("Adapter not found: {}", adapter.display());
             self.status = self.debug_status.clone();
             return;
         }
         self.debug_running = true;
-        self.debug_status = format!("Starting adapter: {}", path.display());
+        self.debug_status = format!("Starting: {}", config.program);
         self.status = self.debug_status.clone();
-        let path_clone = path.clone();
+        let breakpoints: Vec<ocelot_debug::message::Breakpoint> =
+            self.breakpoints.values().flatten().cloned().collect();
         let runtime = tokio::runtime::Handle::try_current()
             .unwrap_or_else(|_| tokio::runtime::Runtime::new().unwrap().handle().clone());
         runtime.spawn(async move {
-            match ocelot_debug::DebugAdapterClient::launch(&path_clone).await {
+            match ocelot_debug::DebugAdapterClient::launch(&adapter).await {
                 Ok(mut client) => match client.initialize().await {
-                    Ok(_resp) => {
+                    Ok(_) => {
+                        if let Err(e) = client.launch_request(&config).await {
+                            eprintln!("DAP launch request failed: {e}");
+                            return;
+                        }
+                        for bp in &breakpoints {
+                            let _ = client.set_breakpoints(&bp.source, &[bp.line]).await;
+                        }
+                        let _ = client.configuration_done().await;
                         // Keep adapter alive; in a real implementation, listen for events.
                         let _ = client.stop().await;
                     }
@@ -1685,6 +1705,19 @@ impl OcelotApp {
         self.debug_running = false;
         self.debug_status = "Debugging stopped".to_string();
         self.status = self.debug_status.clone();
+    }
+
+    #[allow(dead_code)]
+    fn toggle_breakpoint_at_line(&mut self, path: &std::path::Path, line: u32) {
+        let entry = self.breakpoints.entry(path.to_path_buf()).or_default();
+        if let Some(pos) = entry.iter().position(|bp| bp.line == line) {
+            entry.remove(pos);
+        } else {
+            entry.push(ocelot_debug::message::Breakpoint {
+                source: path.display().to_string(),
+                line,
+            });
+        }
     }
 
     fn render_debug(&mut self, ui: &mut egui::Ui) {

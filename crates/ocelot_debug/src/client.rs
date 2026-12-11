@@ -100,8 +100,47 @@ impl DebugAdapterClient {
         self.request("initialize", Some(args)).await
     }
 
+    /// Send a launch request with the given configuration.
+    pub async fn launch_request(
+        &mut self,
+        config: &crate::message::LaunchConfig,
+    ) -> Result<crate::message::DebugResponse, DebugAdapterError> {
+        let args = serde_json::json!({
+            "program": config.program,
+            "args": config.args,
+            "cwd": config.cwd,
+        });
+        self.request("launch", Some(args)).await
+    }
+
+    /// Send a setBreakpoints request for a single source.
+    pub async fn set_breakpoints(
+        &mut self,
+        source: &str,
+        lines: &[u32],
+    ) -> Result<crate::message::DebugResponse, DebugAdapterError> {
+        let breakpoints: Vec<serde_json::Value> = lines
+            .iter()
+            .map(|line| serde_json::json!({ "line": line }))
+            .collect();
+        let args = serde_json::json!({
+            "source": { "path": source },
+            "breakpoints": breakpoints,
+            "lines": lines,
+        });
+        self.request("setBreakpoints", Some(args)).await
+    }
+
+    /// Send a configurationDone request to finish initialization.
+    pub async fn configuration_done(
+        &mut self,
+    ) -> Result<crate::message::DebugResponse, DebugAdapterError> {
+        self.request("configurationDone", None).await
+    }
+
     /// Terminate the adapter process.
     pub async fn stop(mut self) -> Result<(), DebugAdapterError> {
+        let _ = self.request("disconnect", None).await;
         self.child.start_kill()?;
         let _ = self.child.wait().await;
         Ok(())
@@ -140,5 +179,20 @@ mod tests {
         let resp: crate::message::DebugResponse = serde_json::from_slice(body).unwrap();
         assert_eq!(resp.command, "initialize");
         assert!(resp.success);
+    }
+
+    #[test]
+    fn launch_config_parses_json() {
+        let text = r#"{
+              "adapter_path": "/usr/bin/dummy-debugger",
+              "program": "/tmp/a.out",
+              "args": ["--verbose"],
+              "cwd": "/tmp"
+          }"#;
+        let config = crate::message::LaunchConfig::from_json(text).unwrap();
+        assert_eq!(config.adapter_path, "/usr/bin/dummy-debugger");
+        assert_eq!(config.program, "/tmp/a.out");
+        assert_eq!(config.args, vec!["--verbose".to_string()]);
+        assert_eq!(config.cwd, Some("/tmp".to_string()));
     }
 }
