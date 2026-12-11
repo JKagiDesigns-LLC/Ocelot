@@ -972,8 +972,9 @@ impl OcelotApp {
     }
 
     fn render_panes(&mut self, ui: &mut egui::Ui) {
+        self.render_breadcrumbs(ui);
         if self.panes.len() == 1 {
-            self.render_pane(ui, 0);
+            self.render_pane_with_minimap(ui, 0);
             return;
         }
         let n = self.panes.len();
@@ -2392,6 +2393,124 @@ impl OcelotApp {
 
     fn editor_text_edit_id() -> egui::Id {
         egui::Id::new("editor_text_edit")
+    }
+
+    fn render_breadcrumbs(&mut self, ui: &mut egui::Ui) {
+        if let Some(path) = &self.file_path {
+            let mut parts: Vec<&str> = path
+                .components()
+                .filter_map(|c| c.as_os_str().to_str())
+                .collect();
+            if parts.len() > 4 {
+                parts = parts.split_off(parts.len() - 4);
+                parts.insert(0, "...");
+            }
+            ui.horizontal(|ui| {
+                for (i, part) in parts.iter().enumerate() {
+                    if i > 0 {
+                        ui.label(">");
+                    }
+                    ui.label(*part);
+                }
+            });
+        }
+    }
+
+    fn render_pane_with_minimap(&mut self, ui: &mut egui::Ui, pane_index: usize) {
+        ui.horizontal(|ui| {
+            let available = ui.available_size();
+            let minimap_width = 80.0;
+            let editor_width = available.x - minimap_width - 8.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(editor_width, available.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    self.render_sticky_scroll(ui, pane_index);
+                    self.render_pane(ui, pane_index);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(minimap_width, available.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    self.render_minimap(ui, pane_index);
+                },
+            );
+        });
+    }
+
+    fn render_sticky_scroll(&self, ui: &mut egui::Ui, pane_index: usize) {
+        let _ = pane_index;
+        let cursor_line = self
+            .cursors
+            .cursors()
+            .first()
+            .map(|c| c.pos.line)
+            .unwrap_or(0);
+        let symbol = self
+            .document_symbols
+            .iter()
+            .filter(|s| s.range_start.line <= cursor_line)
+            .max_by_key(|s| s.range_start.line);
+        if let Some(sym) = symbol {
+            let icon = match sym.kind {
+                12 => "fn",
+                5 => "class",
+                6 => "method",
+                13 => "var",
+                23 => "struct",
+                _ => "sym",
+            };
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("{} {}", icon, sym.name)).strong());
+            });
+            ui.separator();
+        }
+    }
+
+    fn render_minimap(&self, ui: &mut egui::Ui, pane_index: usize) {
+        let text = if let Some((_, b)) = self.open_files.get(self.panes[pane_index].tab_index) {
+            b.text()
+        } else {
+            self.buffer.text()
+        };
+        let line_count = text.lines().count().max(1);
+        let height = ui.available_height();
+        let line_height = (height / line_count as f32).max(1.0);
+        let (response, painter) = ui.allocate_painter(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
+        );
+        let rect = response.rect;
+        for (i, line) in text.lines().enumerate() {
+            let y = rect.top() + i as f32 * line_height;
+            let color = if line.trim().is_empty() {
+                ui.visuals().widgets.noninteractive.bg_fill
+            } else {
+                ui.visuals().text_color().gamma_multiply(0.3)
+            };
+            let bar_rect = egui::Rect::from_min_size(
+                egui::pos2(rect.left(), y),
+                egui::vec2(rect.width(), line_height),
+            );
+            painter.rect_filled(bar_rect, 0.0, color);
+        }
+        let cursor_line = self
+            .cursors
+            .cursors()
+            .first()
+            .map(|c| c.pos.line)
+            .unwrap_or(0);
+        let visible_y = rect.top() + cursor_line as f32 * line_height;
+        let visible_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), visible_y),
+            egui::vec2(rect.width(), line_height * 10.0),
+        );
+        painter.rect_stroke(
+            visible_rect,
+            0.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::YELLOW),
+        );
     }
 }
 
