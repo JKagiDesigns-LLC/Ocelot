@@ -85,6 +85,12 @@ enum LspRequest {
         end_line: u32,
         end_char: u32,
     },
+    SignatureHelp {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    },
     CustomRequest {
         workspace_root: PathBuf,
         file_path: PathBuf,
@@ -282,18 +288,34 @@ impl LspWorker {
                                       .await;
                                   (method, res)
                               }
-                              LspRequest::CustomRequest {
-                                workspace_root,
-                                file_path,
-                                method,
-                                params,
-                            } => {
-                                let res = manager
-                                    .request(&workspace_root, &file_path, &method, params)
-                                    .await;
-                                (method, res)
-                            }
-                        };
+                                LspRequest::SignatureHelp {
+                                    workspace_root,
+                                    file_path,
+                                    line,
+                                    character,
+                                } => {
+                                    let method = "textDocument/signatureHelp".to_string();
+                                    let params = serde_json::json!({
+                                        "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                        "position": { "line": line, "character": character }
+                                    });
+                                    let res = manager
+                                        .request(&workspace_root, &file_path, &method, params)
+                                        .await;
+                                    (method, res)
+                                }
+                                LspRequest::CustomRequest {
+                                  workspace_root,
+                                  file_path,
+                                  method,
+                                  params,
+                              } => {
+                                  let res = manager
+                                      .request(&workspace_root, &file_path, &method, params)
+                                      .await;
+                                  (method, res)
+                              }
+                          };
                         let (error, data) = match result {
                             Ok(value) => (None, Some(value.to_string())),
                             Err(e) => (Some(e.to_string()), None),
@@ -442,6 +464,22 @@ impl LspWorker {
     }
 
     /// Send a custom request to the language server.
+    /// Request signature help for a position in a file.
+    pub fn signature_help(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    ) {
+        let _ = self.request_tx.send(LspRequest::SignatureHelp {
+            workspace_root,
+            file_path,
+            line,
+            character,
+        });
+    }
+
     pub fn request_with_context(
         &self,
         workspace_root: PathBuf,

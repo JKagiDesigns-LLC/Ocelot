@@ -87,6 +87,10 @@ pub struct OcelotApp {
     // Code actions fields
     show_code_actions: bool,
     code_actions: Vec<serde_json::Value>,
+    // Signature help fields
+    show_signature_help: bool,
+    signature_label: String,
+    signature_doc: String,
 }
 
 /// Direction for split editor panes.
@@ -289,6 +293,9 @@ impl OcelotApp {
             pending_reference_jump: None,
             show_code_actions: false,
             code_actions: Vec::new(),
+            show_signature_help: false,
+            signature_label: String::new(),
+            signature_doc: String::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -323,6 +330,10 @@ impl OcelotApp {
                 self.lsp_worker
                     .complete(root, path, pos.line as u32, pos.column as u32)
             }
+            "textDocument/signatureHelp" => {
+                self.lsp_worker
+                    .signature_help(root, path, pos.line as u32, pos.column as u32)
+            }
             _ => {}
         }
     }
@@ -356,6 +367,42 @@ impl OcelotApp {
         } else {
             self.lsp_worker.format_document(root, path);
         }
+    }
+
+    fn parse_signature_help(&self, value: &serde_json::Value) -> Option<(String, String)> {
+        let signatures = value.get("signatures")?.as_array()?;
+        let sig = signatures.first()?;
+        let label = sig.get("label")?.as_str()?.to_string();
+        let doc = sig
+            .get("documentation")
+            .and_then(|d| d.as_str())
+            .or_else(|| {
+                sig.get("documentation")
+                    .and_then(|d| d.get("value"))
+                    .and_then(|v| v.as_str())
+            })
+            .unwrap_or("")
+            .to_string();
+        Some((label, doc))
+    }
+
+    fn render_signature_help(&mut self, ui: &mut egui::Ui) {
+        if !self.show_signature_help {
+            return;
+        }
+        egui::Window::new("Parameter Hints")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 120.0))
+            .show(ui.ctx(), |ui| {
+                ui.label(egui::RichText::new(&self.signature_label).monospace());
+                if !self.signature_doc.is_empty() {
+                    ui.label(&self.signature_doc);
+                }
+                if ui.button("Close").clicked() {
+                    self.show_signature_help = false;
+                }
+            });
     }
 
     fn apply_code_action(&mut self, action: &serde_json::Value) {
@@ -615,6 +662,26 @@ impl OcelotApp {
                     }
                     _ => {}
                 }
+            } else if result.method == "textDocument/signatureHelp" {
+                match (&result.data, &result.error) {
+                    (Some(data), None) => {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            if let Some((label, doc)) = self.parse_signature_help(&value) {
+                                self.signature_label = label;
+                                self.signature_doc = doc;
+                                self.show_signature_help = true;
+                                self.status = "Signature help available".to_string();
+                            } else {
+                                self.show_signature_help = false;
+                                self.status = "No signature help".to_string();
+                            }
+                        }
+                    }
+                    (None, Some(err)) => {
+                        self.status = format!("LSP signatureHelp error: {err}");
+                    }
+                    _ => {}
+                }
             } else if let Some(err) = result.error {
                 self.status = format!("LSP {} error: {}", result.method, err);
             }
@@ -823,6 +890,10 @@ impl OcelotApp {
                         self.show_code_actions = false;
                     }
                 });
+        }
+
+        if self.show_signature_help {
+            self.render_signature_help(ui);
         }
 
         if self.show_find_replace {
@@ -1278,6 +1349,9 @@ impl OcelotApp {
                     }
                     "editor.action.showHover" => {
                         self.trigger_lsp_at_cursor("textDocument/hover");
+                    }
+                    "editor.action.triggerParameterHints" => {
+                        self.trigger_lsp_at_cursor("textDocument/signatureHelp");
                     }
                     "editor.action.showCodeActions" => {
                         self.trigger_lsp_at_cursor("textDocument/codeAction");
