@@ -186,7 +186,7 @@ Done earlier today:
 - [x] Render history panel in SCM with clickable commits
 - [x] Render blame gutter (optional / minimal toggle)
 - [x] Add tests for parsers
-- [ ] Run pre-commit gate and commit/push
+- [x] Run pre-commit gate and commit/push
 
 ## Ocelot VS Code parity: workspace settings layers
 
@@ -194,7 +194,7 @@ Done earlier today:
 - [x] Add load/save helpers that read the right layer
 - [x] Wire settings UI to pick layer and edit it
 - [x] Add tests for merging precedence
-- [ ] Run pre-commit gate and commit/push
+- [x] Run pre-commit gate and commit/push
 
 ## Ocelot VS Code parity: remote file system / SFTP opening
 
@@ -203,4 +203,4 @@ Done earlier today:
 - [x] Add open remote file command and dialog
 - [x] Wire remote file into buffer/open_files
 - [x] Add tests for URL parser
-- [ ] Run pre-commit gate and commit/push
+- [x] Run pre-commit gate and commit/push
