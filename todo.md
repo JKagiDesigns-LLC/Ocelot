@@ -258,8 +258,8 @@ Done earlier today:
 - [x] 6. Implement document and selection formatting
 - [x] 7. Add parameter hints and signature help
 - [x] 8. Add minimap, sticky scroll, and breadcrumbs
-- [~] 9. Add activity bar and status bar extensions
-- [ ] 10. Add palette recents, keybindings editor, notifications, and output console
+- [x] 9. Add activity bar and status bar extensions
+- [~] 10. Add palette recents, keybindings editor, notifications, and output console
 - [x] 11. Publish real release artifacts with site-matching filenames
 - [x] 12. Finish public website and fix broken Download links
 - [ ] Finish public website; fix Download links (align release workflow output ↔ site hrefs, publish real artifacts)

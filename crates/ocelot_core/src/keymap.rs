@@ -60,6 +60,39 @@ impl KeyChord {
     }
 }
 
+impl std::fmt::Display for KeyChord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for m in &self.modifiers {
+            write!(f, "{}+", m)?;
+        }
+        write!(f, "{}", self.key)
+    }
+}
+
+impl std::fmt::Display for KeyCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeyCode::Char(c) => write!(f, "{}", c),
+            KeyCode::Ctrl => write!(f, "ctrl"),
+            KeyCode::Shift => write!(f, "shift"),
+            KeyCode::Alt => write!(f, "alt"),
+            KeyCode::Escape => write!(f, "esc"),
+            KeyCode::Enter => write!(f, "enter"),
+            KeyCode::Tab => write!(f, "tab"),
+            KeyCode::Backspace => write!(f, "backspace"),
+            KeyCode::Delete => write!(f, "delete"),
+            KeyCode::F(n) => write!(f, "f{}", n),
+            KeyCode::Left => write!(f, "left"),
+            KeyCode::Right => write!(f, "right"),
+            KeyCode::Up => write!(f, "up"),
+            KeyCode::Down => write!(f, "down"),
+            KeyCode::Home => write!(f, "home"),
+            KeyCode::End => write!(f, "end"),
+            KeyCode::PageUp => write!(f, "pageup"),
+            KeyCode::PageDown => write!(f, "pagedown"),
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InputMode {
     #[default]
@@ -287,6 +320,11 @@ impl Keymap {
 
     pub fn add(&mut self, binding: KeyBinding) {
         self.bindings.push(binding);
+    }
+
+    /// Iterate over all bindings in insertion order.
+    pub fn iter(&self) -> impl Iterator<Item = &KeyBinding> {
+        self.bindings.iter()
     }
 
     pub fn handle_key(&mut self, chord: KeyChord, mode: InputMode) -> Option<&Action> {

@@ -4,8 +4,8 @@ use eframe::egui;
 use ocelot_ai::{AiProviderKind, AiRouter, CompletionRequest};
 use ocelot_core::{
     cursor::CursorSet, highlight_text_for_path, theme::Color, Action, Buffer, EditorSettings,
-    InputMode, KeyChord, KeyCode, Keymap, Position, Range, TextEdit, ThemeRegistry, VimKeymap,
-    VscodeKeymap,
+    InputMode, KeyBinding, KeyChord, KeyCode, Keymap, Position, Range, TextEdit, ThemeRegistry,
+    VimKeymap, VscodeKeymap,
 };
 use ocelot_extension_host::Registry;
 
@@ -91,6 +91,15 @@ pub struct OcelotApp {
     show_signature_help: bool,
     signature_label: String,
     signature_doc: String,
+    // Notifications / output
+    notifications: Vec<(String, std::time::Instant)>,
+    show_output: bool,
+    output_lines: Vec<String>,
+    // Keybindings editor
+    show_keybindings: bool,
+    keybinding_search: String,
+    pending_keybinding_chord: Option<KeyChord>,
+    pending_keybinding_command: String,
 }
 
 /// Direction for split editor panes.
@@ -296,6 +305,13 @@ impl OcelotApp {
             show_signature_help: false,
             signature_label: String::new(),
             signature_doc: String::new(),
+            notifications: Vec::new(),
+            show_output: false,
+            output_lines: Vec::new(),
+            show_keybindings: false,
+            keybinding_search: String::new(),
+            pending_keybinding_chord: None,
+            pending_keybinding_command: String::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -926,6 +942,63 @@ impl OcelotApp {
         if self.show_command_palette {
             self.render_command_palette(ui);
         }
+
+        if self.show_output {
+            self.render_output_panel(ui);
+        }
+
+        if self.show_keybindings {
+            self.render_keybindings(ui);
+        }
+
+        self.render_notifications(ui);
+    }
+
+    fn render_output_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Window::new("Output")
+            .collapsible(false)
+            .resizable(true)
+            .default_size(egui::vec2(600.0, 200.0))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-20.0, -40.0))
+            .show(ui.ctx(), |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for line in &self.output_lines {
+                        ui.label(line);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Clear").clicked() {
+                        self.output_lines.clear();
+                    }
+                    if ui.button("Close").clicked() {
+                        self.show_output = false;
+                    }
+                });
+            });
+    }
+
+    fn render_notifications(&mut self, ui: &mut egui::Ui) {
+        let now = std::time::Instant::now();
+        self.notifications
+            .retain(|(_, t)| now.duration_since(*t).as_secs() < 5);
+        if self.notifications.is_empty() {
+            return;
+        }
+        egui::Window::new("Notifications")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-20.0, 20.0))
+            .show(ui.ctx(), |ui| {
+                for (msg, _) in &self.notifications {
+                    ui.label(msg);
+                }
+            });
+    }
+
+    #[allow(dead_code)]
+    fn notify(&mut self, message: String) {
+        self.notifications
+            .push((message, std::time::Instant::now()));
     }
 
     fn focus_next_pane(&mut self) {
@@ -1347,6 +1420,12 @@ impl OcelotApp {
                     "ocelot.action.toggleAi" => {}
                     "workbench.action.terminal.toggleTerminal" => {
                         self.show_terminal = !self.show_terminal;
+                    }
+                    "workbench.action.output.toggleOutput" => {
+                        self.show_output = !self.show_output;
+                    }
+                    "workbench.action.openGlobalKeybindings" => {
+                        self.show_keybindings = true;
                     }
                     "workbench.action.openSettings" => {
                         self.show_settings = true;
@@ -1926,6 +2005,55 @@ impl OcelotApp {
                         }
                     }
                 });
+            });
+    }
+
+    /// Renders the keybindings editor on the right side.
+    fn render_keybindings(&mut self, ui: &mut egui::Ui) {
+        egui::Window::new("Keybindings")
+            .collapsible(false)
+            .resizable(true)
+            .default_size(egui::vec2(500.0, 400.0))
+            .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Search:");
+                    ui.text_edit_singleline(&mut self.keybinding_search);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Command:");
+                    ui.text_edit_singleline(&mut self.pending_keybinding_command);
+                });
+                ui.label("Press a key chord to bind (or Esc to cancel).");
+                if ui.button("Add Binding").clicked() && !self.pending_keybinding_command.is_empty()
+                {
+                    if let Some(chord) = self.pending_keybinding_chord.take() {
+                        let label = chord.to_string();
+                        let binding = KeyBinding {
+                            keys: vec![chord],
+                            when: None,
+                            context: None,
+                            action: Action::Command(self.pending_keybinding_command.clone()),
+                        };
+                        self.keymap.add(binding);
+                        self.status =
+                            format!("Bound {} to {}", label, self.pending_keybinding_command);
+                        self.pending_keybinding_command.clear();
+                    }
+                }
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let filter = self.keybinding_search.to_lowercase();
+                    for binding in self.keymap.iter() {
+                        let keys: Vec<String> =
+                            binding.keys.iter().map(|k| k.to_string()).collect();
+                        let label = format!("{} => {:?}", keys.join(" "), binding.action);
+                        if filter.is_empty() || label.to_lowercase().contains(&filter) {
+                            ui.label(label);
+                        }
+                    }
+                });
+                if ui.button("Close").clicked() {
+                    self.show_keybindings = false;
+                }
             });
     }
 
