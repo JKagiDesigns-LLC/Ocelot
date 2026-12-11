@@ -1508,6 +1508,7 @@ impl OcelotApp {
             Ok(()) => {
                 self.extension_install_status =
                     format!("Installed {id}@{version} to {}", dest.display());
+                self.load_local_extension(&dest);
             }
             Err(e) => self.extension_install_status = format!("Install failed: {e}"),
         }
