@@ -46,6 +46,7 @@ pub struct OcelotApp {
     open_files: Vec<(std::path::PathBuf, Buffer)>,
     panes: Vec<EditorView>,
     active_pane: usize,
+    split_orientation: SplitOrientation,
     show_global_search: bool,
     global_search_query: String,
     global_search_results: Vec<(std::path::PathBuf, usize, String)>,
@@ -68,6 +69,15 @@ pub struct OcelotApp {
     debug_config: String,
     hover_text: Option<String>,
     completion_items: Vec<CompletionItem>,
+}
+
+/// Direction for split editor panes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[allow(dead_code)]
+enum SplitOrientation {
+    #[default]
+    Vertical,
+    Horizontal,
 }
 
 /// A view into an open file tab.
@@ -167,6 +177,7 @@ impl OcelotApp {
             open_files: Vec::new(),
             panes: vec![EditorView::default()],
             active_pane: 0,
+            split_orientation: SplitOrientation::Vertical,
             show_global_search: false,
             global_search_query: String::new(),
             global_search_results: Vec::new(),
@@ -473,6 +484,15 @@ impl OcelotApp {
         self.active_pane = (self.active_pane + self.panes.len() - 1) % self.panes.len();
     }
 
+    fn toggle_split_orientation(&mut self) {
+        self.split_orientation = if self.split_orientation == SplitOrientation::Vertical {
+            SplitOrientation::Horizontal
+        } else {
+            SplitOrientation::Vertical
+        };
+        self.status = format!("Split orientation: {:?}", self.split_orientation);
+    }
+
     fn split_active_pane(&mut self) {
         if self.panes.len() >= 4 {
             self.status = "Maximum of 4 editor panes".to_string();
@@ -501,10 +521,18 @@ impl OcelotApp {
             return;
         }
         let n = self.panes.len();
+        let horizontal = self.split_orientation == SplitOrientation::Horizontal;
         for idx in 0..n {
             let available = ui.available_size_before_wrap();
-            let width = available.x / n as f32;
-            let (_, rect) = ui.allocate_space(egui::vec2(width, available.y));
+            let rect = if horizontal {
+                let height = available.y / n as f32;
+                let (_, r) = ui.allocate_space(egui::vec2(available.x, height));
+                r
+            } else {
+                let width = available.x / n as f32;
+                let (_, r) = ui.allocate_space(egui::vec2(width, available.y));
+                r
+            };
             if ui
                 .interact(rect, egui::Id::new(("pane", idx)), egui::Sense::click())
                 .clicked()
@@ -849,6 +877,9 @@ impl OcelotApp {
                     "workbench.action.splitEditor" => {
                         self.split_active_pane();
                     }
+                    "workbench.action.toggleEditorGroupLayout" => {
+                        self.toggle_split_orientation();
+                    }
                     "workbench.action.focusFirstEditorGroup" => {
                         self.active_pane = 0;
                     }
@@ -906,6 +937,10 @@ impl OcelotApp {
             ("Toggle Global Search", "workbench.action.globalSearch"),
             ("Install Extensions", "workbench.action.installExtensions"),
             ("Split Editor", "workbench.action.splitEditor"),
+            (
+                "Toggle Split Orientation",
+                "workbench.action.toggleEditorGroupLayout",
+            ),
             ("Focus Next Pane", "workbench.action.focusNextGroup"),
             ("Focus Previous Pane", "workbench.action.focusPreviousGroup"),
             ("Close Pane", "workbench.action.closeGroup"),
@@ -1601,6 +1636,16 @@ mod tests {
         app.close_pane(0);
         assert_eq!(app.panes.len(), 1);
         assert_eq!(app.active_pane, 0);
+    }
+
+    #[test]
+    fn toggles_split_orientation() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        assert_eq!(app.split_orientation, SplitOrientation::Vertical);
+        app.toggle_split_orientation();
+        assert_eq!(app.split_orientation, SplitOrientation::Horizontal);
+        app.toggle_split_orientation();
+        assert_eq!(app.split_orientation, SplitOrientation::Vertical);
     }
 
     #[test]

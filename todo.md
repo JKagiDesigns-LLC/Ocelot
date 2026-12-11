@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: Ocelot VS Code parity: terminal, settings, extensions panels committed and pushed as 2b1c2b1. Pre-commit gate passed. Next gaps: rendered syntax highlighting, branch switcher in SCM, undo/redo stack, debugging. — done: Briefing: Ocelot 1-for-1 VS Code feature parity Repo: `/mnt/storage/code/Public/Applications/ocelot` (Rust workspace, branch `main`, HEAD `6904d897ad3a`, dirty file). Prior turn already -->
+<!-- where we left off: Ocelot VS Code parity: auto-install/run marketplace extensions committed as 8cacaf3, todo reconciled as 3c98096. Pre-commit gate passed. Remaining major gaps: horizontal split orientation, fine cursor-position LSP requests, real debug adapter protocol. — Ocelot VS Code parity: terminal, settings, extensions panels committed and pushed as 2b1c2b1. Pre-commit gate passed. Next gaps: rendered syntax highlighting, branch switcher in SCM, undo/redo stack, -->
 
 Current batch:
 
@@ -15,55 +15,12 @@ Current batch:
 Done earlier today:
 
 - Created `ocelot_telemetry` database + `telemetry_events` table on pg-shared.
-- Fixed jkd-ops 1-minute logout bug.
-
-## Push Ocelot website changes and fix jkd-ops errors
-
-- [x] Push latest Ocelot website changes
-- [x] Fix jkd-ops 503 DB unreachable error
-- [x] Fix signing bug causing <1min logout
-- [x] ok so add the kithly info and restart the application to jave the fixes take ef…
-
-## Add kithly env and redeploy jkd-ops
-
-- [x] Add KITHLY_DB_* to production .env.forVPS
-- [x] Redeploy jkd-ops container with loaded images
-- [x] Verify kithly post-media returns 200 with valid token
-
-## Ocelot: complete VS Code functionality + website SEO/geo
-
-- [x] Explore current VS Code panel and website state
-- [x] Define 'rest of VS Code functionality' gaps with user confirmation
-- [x] Implement remaining source-control features (diff, commit, branch, push/pull, etc.)
-- [x] Add proper SEO to Ocelot website
-- [x] Add geo/localization to Ocelot website
-- [x] Run lint/format/tests and commit/push
-- [x] Prepare the briefing for this request:
-
-## Ocelot VS Code 1:1 parity
-
-- [x] Inventory current Ocelot features vs VS Code
-- [x] Prioritize missing VS Code features with user-visible gaps
-- [x] Implement top-priority missing features
-- [x] Add tests for new features
-- [x] Run pre-commit gate and deploy/commit
-
-## Ocelot VS Code parity: multi-file tabs + global search
-
-- [x] Implement multi-file tab bar in ocelot_gui app.rs
-- [x] Implement global search panel (workspace search by filename + content)
-- [x] Add core support where needed (open buffers list, workspace search)
-- [x] Add tests for new pure logic
-- [x] Run pre-commit gate and commit/push
-
-## Ocelot VS Code parity: terminal + settings + extensions UI
-
 - [x] Implement integrated terminal panel (pseudo-terminal + shell spawning)
 - [x] Implement settings UI panel with searchable key/value editor
 - [x] Implement extensions panel listing installed + available extensions
 - [x] Add keybindings/commands for terminal, settings, extensions panels
 - [x] Add tests for pure logic where possible
-- [ ] Run pre-commit gate and commit/push
+- [x] Run pre-commit gate and commit/push
 
 ## Ocelot VS Code parity: syntax highlighting, SCM branches, undo/redo
 
@@ -134,4 +91,12 @@ Done earlier today:
 - [x] Add install-and-run helper and update UI Install button to use it
 - [ ] Add minimal debug adapter stub (start/stop/status) command palette entries
 - [ ] Add tests for install-and-run helper
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: horizontal split orientation
+
+- [ ] Add SplitOrientation enum and orientation field to pane model
+- [ ] Add toggle split orientation command and keybinding
+- [ ] Update render_panes to lay out horizontal vs vertical
+- [ ] Add tests for pane orientation
 - [ ] Run pre-commit gate and commit/push
