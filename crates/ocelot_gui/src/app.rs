@@ -65,6 +65,8 @@ pub struct OcelotApp {
     // Debug panel fields
     show_debug: bool,
     debug_config: String,
+    hover_text: Option<String>,
+    completion_items: Vec<String>,
 }
 
 impl Default for OcelotApp {
@@ -127,6 +129,8 @@ impl OcelotApp {
             extension_install_status: String::new(),
             show_debug: false,
             debug_config: String::new(),
+            hover_text: None,
+            completion_items: Vec::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -393,19 +397,38 @@ impl OcelotApp {
                     let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
                         self.syntax_layout_job(ui, string, wrap_width)
                     };
-                    let response = ui.add(
-                        egui::TextEdit::multiline(&mut text)
-                            .desired_width(f32::INFINITY)
-                            .font(egui::TextStyle::Monospace)
-                            .layouter(&mut layouter),
-                    );
-                    if text.len() != prev_len || response.changed() {
+                    let output = egui::TextEdit::multiline(&mut text)
+                        .desired_width(f32::INFINITY)
+                        .font(egui::TextStyle::Monospace)
+                        .layouter(&mut layouter)
+                        .show(ui);
+                    if text.len() != prev_len || output.response.changed() {
                         let new_buffer = Buffer::new(text);
                         if let Some((_, b)) = self.open_files.get_mut(self.active_file_index) {
                             *b = new_buffer.clone();
                         }
                         self.buffer = new_buffer;
                         self.find_current = 0;
+                    }
+                    for result in self.lsp_worker.poll_results() {
+                        if result.method == "textDocument/hover" {
+                            self.hover_text = result.data;
+                        } else if result.method == "textDocument/completion" {
+                            self.completion_items =
+                                result.data.map(|d| vec![d]).unwrap_or_default();
+                        } else if let Some(err) = result.error {
+                            self.status = format!("LSP {} error: {}", result.method, err);
+                        }
+                    }
+                    if let Some(hover) = &self.hover_text {
+                        egui::show_tooltip_at_pointer(
+                            ui.ctx(),
+                            ui.layer_id(),
+                            egui::Id::new("hover_tooltip"),
+                            |ui| {
+                                ui.label(hover);
+                            },
+                        );
                     }
                     if !self.ai_suggestion.is_empty() && !self.ai_pending {
                         ui.label(
