@@ -174,9 +174,9 @@ Done earlier today:
 ## Ocelot VS Code parity: next feature batch
 
 - [x] Snippets + Emmet expansion
-- [ ] Git history/blame view
-- [ ] Workspace settings layers (user/workspace/folder)
-- [ ] Remote file system / SFTP opening
+- [x] Git history/blame view
+- [x] Workspace settings layers (user/workspace/folder)
+- [x] Remote file system / SFTP opening
 - [ ] Run pre-commit gate and commit/push each feature
 
 ## Ocelot VS Code parity: git history/blame view
