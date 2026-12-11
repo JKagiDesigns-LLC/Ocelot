@@ -67,13 +67,62 @@ pub struct OcelotApp {
     show_debug: bool,
     debug_config: String,
     hover_text: Option<String>,
-    completion_items: Vec<String>,
+    completion_items: Vec<CompletionItem>,
 }
 
 /// A view into an open file tab.
 #[derive(Clone, Copy, Debug, Default)]
 struct EditorView {
     tab_index: usize,
+}
+
+/// A simplified LSP completion item.
+#[derive(Clone, Debug, Default)]
+struct CompletionItem {
+    label: String,
+    detail: Option<String>,
+}
+
+impl CompletionItem {
+    /// Parse the LSP textDocument/completion result JSON into completion items.
+    fn from_lsp_result(value: &serde_json::Value) -> Vec<CompletionItem> {
+        match value {
+            serde_json::Value::Array(items) => items
+                .iter()
+                .map(|item| CompletionItem {
+                    label: item
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    detail: item
+                        .get("detail")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                })
+                .collect(),
+            serde_json::Value::Object(map) if map.contains_key("items") => map["items"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|item| CompletionItem {
+                            label: item
+                                .get("label")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            detail: item
+                                .get("detail")
+                                .and_then(|v| v.as_str())
+                                .map(String::from),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 impl Default for OcelotApp {
@@ -508,8 +557,14 @@ impl OcelotApp {
                         if result.method == "textDocument/hover" {
                             self.hover_text = result.data;
                         } else if result.method == "textDocument/completion" {
-                            self.completion_items =
-                                result.data.map(|d| vec![d]).unwrap_or_default();
+                            if let Some(data) = result.data.as_ref() {
+                                let parsed = serde_json::from_str::<serde_json::Value>(data)
+                                    .map(|v| CompletionItem::from_lsp_result(&v))
+                                    .unwrap_or_default();
+                                self.completion_items = parsed;
+                            } else {
+                                self.completion_items.clear();
+                            }
                         } else if let Some(err) = result.error {
                             self.status = format!("LSP {} error: {}", result.method, err);
                         }
@@ -523,6 +578,29 @@ impl OcelotApp {
                                 ui.label(hover);
                             },
                         );
+                    }
+                    if !self.completion_items.is_empty() {
+                        egui::Window::new("Completions")
+                            .collapsible(false)
+                            .movable(false)
+                            .anchor(egui::Align2::LEFT_TOP, egui::vec2(0.0, 24.0))
+                            .show(ui.ctx(), |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(200.0)
+                                    .show(ui, |ui| {
+                                        for item in &self.completion_items {
+                                            let label = item
+                                                .detail
+                                                .as_ref()
+                                                .map(|d| format!("{} -- {}", item.label, d))
+                                                .unwrap_or_else(|| item.label.clone());
+                                            if ui.selectable_label(false, label).clicked() {
+                                                self.status =
+                                                    format!("Insert completion: {}", item.label);
+                                            }
+                                        }
+                                    });
+                            });
                     }
                 }
                 if !self.ai_suggestion.is_empty()
@@ -1471,5 +1549,29 @@ mod tests {
         app.close_pane(0);
         assert_eq!(app.panes.len(), 1);
         assert_eq!(app.active_pane, 0);
+    }
+
+    #[test]
+    fn parses_lsp_completion_array() {
+        let value = serde_json::json!([
+            {"label": "foo", "detail": "foo detail"},
+            {"label": "bar"}
+        ]);
+        let items = CompletionItem::from_lsp_result(&value);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].label, "foo");
+        assert_eq!(items[0].detail, Some("foo detail".to_string()));
+        assert_eq!(items[1].label, "bar");
+        assert_eq!(items[1].detail, None);
+    }
+
+    #[test]
+    fn parses_lsp_completion_list() {
+        let value = serde_json::json!({"isIncomplete": false, "items": [
+            {"label": "baz"}
+        ]});
+        let items = CompletionItem::from_lsp_result(&value);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].label, "baz");
     }
 }

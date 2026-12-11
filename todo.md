@@ -119,3 +119,11 @@ Done earlier today:
 - [ ] Render LSP completion items as a selectable popup list
 - [ ] Add tests for completion item parsing
 - [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: LSP completion list + extension install/run
+
+- [ ] Parse LSP completion JSON into a structured CompletionItem list
+- [ ] Render completion popup in editor with selectable items
+- [ ] Add extension install/run UI connecting Registry + ExtensionHost
+- [ ] Add tests for completion parsing and install helpers
+- [ ] Run pre-commit gate and commit/push
