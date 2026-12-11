@@ -79,3 +79,11 @@ Done earlier today:
 - [x] Add debug panel placeholder and run/debug command palette entries
 - [x] Add unit tests for undo/redo stack
 - [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: split editor panes + extension marketplace install
+
+- [x] Implement split editor panes (vertical/horizontal split + close)
+- [x] Implement extension marketplace search/install via Registry client
+- [x] Add command palette entries for split and marketplace install
+- [x] Add tests for pure helpers
+- [ ] Run pre-commit gate and commit/push

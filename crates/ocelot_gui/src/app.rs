@@ -6,6 +6,7 @@ use ocelot_core::{
     highlight_text_for_path, theme::Color, Action, Buffer, EditorSettings, InputMode, KeyChord,
     KeyCode, Keymap, Range, TextEdit, ThemeRegistry, VimKeymap, VscodeKeymap,
 };
+use ocelot_extension_host::Registry;
 
 use crate::ai_worker::AiWorker;
 use crate::lsp_worker::LspWorker;
@@ -58,6 +59,9 @@ pub struct OcelotApp {
     // Extensions panel fields
     show_extensions: bool,
     extension_query: String,
+    extension_registry: Option<Registry>,
+    extension_search_results: Vec<ocelot_extension_host::SearchResult>,
+    extension_install_status: String,
 }
 
 impl Default for OcelotApp {
@@ -115,6 +119,9 @@ impl OcelotApp {
             // Extensions panel fields
             show_extensions: false,
             extension_query: String::new(),
+            extension_registry: None,
+            extension_search_results: Vec::new(),
+            extension_install_status: String::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -683,6 +690,8 @@ impl OcelotApp {
             ("Refresh Source Control", "ocelot.action.refreshScm"),
             ("Toggle Find/Replace", "workbench.action.find"),
             ("Toggle Global Search", "workbench.action.globalSearch"),
+            ("Install Extensions", "workbench.action.installExtensions"),
+            ("Split Editor", "workbench.action.splitEditor"),
             ("Toggle Command Palette", "workbench.action.showCommands"),
             (
                 "Toggle Terminal",
@@ -1139,10 +1148,32 @@ impl OcelotApp {
                         ui.label("Marketplace:");
                         let response = ui.text_edit_singleline(&mut self.extension_query);
                         if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            self.status =
-                                format!("Search marketplace for: {}", self.extension_query);
+                            self.search_marketplace();
+                        }
+                        if ui.button("Search").clicked() {
+                            self.search_marketplace();
                         }
                     });
+                    if !self.extension_install_status.is_empty() {
+                        ui.label(&self.extension_install_status);
+                    }
+                    if !self.extension_search_results.is_empty() {
+                        ui.separator();
+                        ui.heading("Search Results");
+                        egui::ScrollArea::vertical()
+                            .max_height(200.0)
+                            .show(ui, |ui| {
+                                for result in &self.extension_search_results.clone() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!("{} {}", result.name, result.version));
+                                        if ui.button("Install").clicked() {
+                                            self.install_extension(&result.id, &result.version);
+                                        }
+                                    });
+                                    ui.label(&result.description);
+                                }
+                            });
+                    }
                     ui.separator();
 
                     ui.heading("Installed");
@@ -1176,6 +1207,41 @@ impl OcelotApp {
                     });
                 });
             });
+    }
+
+    fn search_marketplace(&mut self) {
+        if let Some(registry) = &self.extension_registry {
+            match registry.search(&self.extension_query) {
+                Ok(results) => {
+                    self.extension_search_results = results;
+                    self.extension_install_status =
+                        format!("Found {} extensions", self.extension_search_results.len());
+                }
+                Err(e) => self.extension_install_status = format!("Marketplace search failed: {e}"),
+            }
+        } else {
+            self.extension_install_status = "No marketplace registry configured".to_string();
+        }
+    }
+
+    fn install_extension(&mut self, id: &str, version: &str) {
+        let Some(registry) = &self.extension_registry else {
+            self.extension_install_status = "No marketplace registry configured".to_string();
+            return;
+        };
+        let Some(ext_dir) = std::env::var_os("OCELOT_EXTENSIONS") else {
+            self.extension_install_status =
+                "Set OCELOT_EXTENSIONS env var for install directory".to_string();
+            return;
+        };
+        let dest = std::path::PathBuf::from(ext_dir).join(format!("{}-{}.ocx", id, version));
+        match registry.download(id, version, &dest) {
+            Ok(()) => {
+                self.extension_install_status =
+                    format!("Installed {id}@{version} to {}", dest.display());
+            }
+            Err(e) => self.extension_install_status = format!("Install failed: {e}"),
+        }
     }
 }
 
