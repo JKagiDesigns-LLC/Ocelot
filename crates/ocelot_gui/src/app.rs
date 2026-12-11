@@ -62,6 +62,9 @@ pub struct OcelotApp {
     extension_registry: Option<Registry>,
     extension_search_results: Vec<ocelot_extension_host::SearchResult>,
     extension_install_status: String,
+    // Debug panel fields
+    show_debug: bool,
+    debug_config: String,
 }
 
 impl Default for OcelotApp {
@@ -122,6 +125,8 @@ impl OcelotApp {
             extension_registry: None,
             extension_search_results: Vec::new(),
             extension_install_status: String::new(),
+            show_debug: false,
+            debug_config: String::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -426,6 +431,10 @@ impl OcelotApp {
             self.render_extensions(ui);
         }
 
+        if self.show_debug {
+            self.render_debug(ui);
+        }
+
         if self.show_command_palette {
             self.render_command_palette(ui);
         }
@@ -692,6 +701,7 @@ impl OcelotApp {
             ("Toggle Global Search", "workbench.action.globalSearch"),
             ("Install Extensions", "workbench.action.installExtensions"),
             ("Split Editor", "workbench.action.splitEditor"),
+            ("Start Debugging", "workbench.action.debug.start"),
             ("Toggle Command Palette", "workbench.action.showCommands"),
             (
                 "Toggle Terminal",
@@ -1242,6 +1252,33 @@ impl OcelotApp {
             }
             Err(e) => self.extension_install_status = format!("Install failed: {e}"),
         }
+    }
+
+    fn render_debug(&mut self, ui: &mut egui::Ui) {
+        egui::SidePanel::right("debug_panel")
+            .resizable(true)
+            .default_width(320.0)
+            .show_inside(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.heading("Run and Debug");
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Launch config:");
+                        ui.text_edit_singleline(&mut self.debug_config);
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Start (F5)").clicked() {
+                            self.status = format!("Start debugging: {}", self.debug_config);
+                        }
+                        if ui.button("Stop").clicked() {
+                            self.status = "Debugging stopped".to_string();
+                        }
+                    });
+                    ui.separator();
+                    ui.label("Debug console:");
+                    ui.monospace("No active debug session");
+                });
+            });
     }
 }
 
