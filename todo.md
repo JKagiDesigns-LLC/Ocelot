@@ -156,3 +156,10 @@ Done earlier today:
 - [x] Render branch switcher in SCM panel with checkout action
 - [x] Add tests for branch parsing helpers
 - [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: undo/redo stack
+
+- [x] Add Undo/Redo actions to keymap
+- [x] Wire undo/redo to buffer in active pane
+- [x] Add tests for undo/redo helpers if pure
+- [ ] Run pre-commit gate and commit/push

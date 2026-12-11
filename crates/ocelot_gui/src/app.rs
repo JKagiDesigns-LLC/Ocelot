@@ -960,6 +960,12 @@ impl OcelotApp {
                     "workbench.action.closeGroup" => {
                         self.close_pane(self.active_pane);
                     }
+                    "undo" => {
+                        self.undo_in_active_buffer();
+                    }
+                    "redo" => {
+                        self.redo_in_active_buffer();
+                    }
                     _ => {}
                 }
             }
@@ -970,6 +976,40 @@ impl OcelotApp {
         if let Some((path, _)) = self.open_files.get(self.panes[self.active_pane].tab_index) {
             self.file_path = Some(path.clone());
         }
+    }
+
+    fn with_active_buffer_mut<F: FnOnce(&mut Buffer)>(&mut self, f: F) {
+        let tab_index = self.panes[self.active_pane].tab_index;
+        let mut tmp = None;
+        if let Some((_, b)) = self.open_files.get_mut(tab_index) {
+            f(b);
+            tmp = Some(b.text());
+        } else {
+            f(&mut self.buffer);
+        }
+        if let Some(text) = tmp {
+            self.buffer = Buffer::new(text);
+        }
+    }
+
+    fn undo_in_active_buffer(&mut self) {
+        let mut did_undo = false;
+        self.with_active_buffer_mut(|b| did_undo = b.undo());
+        self.status = if did_undo {
+            "Undo".to_string()
+        } else {
+            "Nothing to undo".to_string()
+        };
+    }
+
+    fn redo_in_active_buffer(&mut self) {
+        let mut did_redo = false;
+        self.with_active_buffer_mut(|b| did_redo = b.redo());
+        self.status = if did_redo {
+            "Redo".to_string()
+        } else {
+            "Nothing to redo".to_string()
+        };
     }
 
     fn save_current_file(&mut self) {
