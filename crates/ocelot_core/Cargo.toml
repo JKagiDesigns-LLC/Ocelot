@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 dirs = "7.0.0"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 ropey = "1.6.1"
 serde = { version = "1.0.230", features = ["derive"] }
 streaming-iterator = "0.1.9"

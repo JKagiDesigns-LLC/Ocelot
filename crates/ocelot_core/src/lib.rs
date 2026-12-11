@@ -3,6 +3,7 @@
 pub mod buffer;
 pub mod cursor;
 pub mod keymap;
+pub mod remote;
 pub mod settings;
 pub mod snippets;
 pub mod syntax;

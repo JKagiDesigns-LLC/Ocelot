@@ -190,8 +190,17 @@ Done earlier today:
 
 ## Ocelot VS Code parity: workspace settings layers
 
-- [ ] Add settings layer enum (user/workspace/folder) and merge logic
-- [ ] Add load/save helpers that read the right layer
-- [ ] Wire settings UI to pick layer and edit it
-- [ ] Add tests for merging precedence
+- [x] Add settings layer enum (user/workspace/folder) and merge logic
+- [x] Add load/save helpers that read the right layer
+- [x] Wire settings UI to pick layer and edit it
+- [x] Add tests for merging precedence
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: remote file system / SFTP opening
+
+- [ ] Add remote URL parser (sftp://host/path)
+- [ ] Add async SFTP connect/read helper using ssh2 crate (or stub if missing)
+- [ ] Add open remote file command and dialog
+- [ ] Wire remote file into buffer/open_files
+- [ ] Add tests for URL parser
 - [ ] Run pre-commit gate and commit/push
