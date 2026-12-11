@@ -259,12 +259,12 @@ Done earlier today:
 - [x] 7. Add parameter hints and signature help
 - [x] 8. Add minimap, sticky scroll, and breadcrumbs
 - [x] 9. Add activity bar and status bar extensions
-- [~] 10. Add palette recents, keybindings editor, notifications, and output console
+- [x] 10. Add palette recents, keybindings editor, notifications, and output console
 - [x] 11. Publish real release artifacts with site-matching filenames
 - [x] 12. Finish public website and fix broken Download links
 - [ ] Finish public website; fix Download links (align release workflow output ↔ site hrefs, publish real artifacts)
-- [ ] 9. Add activity bar and switchable side panels
-- [ ] 10. Extend status bar and command palette
-- [ ] 11. Add keyboard shortcuts editor
-- [ ] 12. Add notification toasts and output/debug console panel
+- [x] 9. Add activity bar and switchable side panels
+- [x] 10. Extend status bar and command palette
+- [x] 11. Add keyboard shortcuts editor
+- [x] 12. Add notification toasts and output/debug console panel
 - [x] Prepare the briefing for this request:
