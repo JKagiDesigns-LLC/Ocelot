@@ -181,9 +181,17 @@ Done earlier today:
 
 ## Ocelot VS Code parity: git history/blame view
 
-- [ ] Add git log parser in scm_panel for current file and repo
-- [ ] Add blame line parser mapping commits to lines
-- [ ] Render history panel in SCM with clickable commits
-- [ ] Render blame gutter (optional / minimal toggle)
-- [ ] Add tests for parsers
+- [x] Add git log parser in scm_panel for current file and repo
+- [x] Add blame line parser mapping commits to lines
+- [x] Render history panel in SCM with clickable commits
+- [x] Render blame gutter (optional / minimal toggle)
+- [x] Add tests for parsers
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: workspace settings layers
+
+- [ ] Add settings layer enum (user/workspace/folder) and merge logic
+- [ ] Add load/save helpers that read the right layer
+- [ ] Wire settings UI to pick layer and edit it
+- [ ] Add tests for merging precedence
 - [ ] Run pre-commit gate and commit/push

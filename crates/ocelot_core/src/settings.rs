@@ -117,6 +117,81 @@ impl EditorSettings {
     pub fn user_file() -> Option<std::path::PathBuf> {
         Self::user_dir().map(|d| d.join("settings.toml"))
     }
+
+    /// Load the merged effective settings: user < workspace < folder.
+    pub fn load_effective(
+        workspace_root: Option<&Path>,
+        folder_root: Option<&Path>,
+    ) -> Result<Self, SettingsError> {
+        let mut effective = Self::default();
+        if let Some(user) = Self::user_file().as_deref() {
+            effective = effective.merge(&Self::from_file(user)?);
+        }
+        if let Some(ws) = workspace_root {
+            effective = effective.merge(&Self::from_file(&ws.join(".ocelot/settings.toml"))?);
+        }
+        if let Some(folder) = folder_root {
+            effective = effective.merge(&Self::from_file(&folder.join(".ocelot/settings.toml"))?);
+        }
+        Ok(effective)
+    }
+
+    /// Merge another layer over self: non-default values from `other` win.
+    fn merge(self, other: &Self) -> Self {
+        Self {
+            font_size: if other.font_size != Self::default().font_size {
+                other.font_size
+            } else {
+                self.font_size
+            },
+            line_numbers: if other.line_numbers != Self::default().line_numbers {
+                other.line_numbers
+            } else {
+                self.line_numbers
+            },
+            word_wrap: if other.word_wrap != Self::default().word_wrap {
+                other.word_wrap
+            } else {
+                self.word_wrap
+            },
+            tab_size: if other.tab_size != Self::default().tab_size {
+                other.tab_size
+            } else {
+                self.tab_size
+            },
+            theme: if other.theme != Self::default().theme {
+                other.theme.clone()
+            } else {
+                self.theme
+            },
+            keymap: if other.keymap != Self::default().keymap {
+                other.keymap.clone()
+            } else {
+                self.keymap
+            },
+            keybindings: if other.keybindings.is_empty() {
+                self.keybindings
+            } else {
+                other.keybindings.clone()
+            },
+            ai_provider: if other.ai_provider != Self::default().ai_provider {
+                other.ai_provider.clone()
+            } else {
+                self.ai_provider
+            },
+            ai_endpoint: if other.ai_endpoint != Self::default().ai_endpoint {
+                other.ai_endpoint.clone()
+            } else {
+                self.ai_endpoint
+            },
+            ai_api_key: other.ai_api_key.clone().or(self.ai_api_key),
+            ai_model: if other.ai_model != Self::default().ai_model {
+                other.ai_model.clone()
+            } else {
+                self.ai_model
+            },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -140,5 +215,19 @@ mod tests {
         let settings = EditorSettings::from_file(path).unwrap();
         assert_eq!(settings.theme, "dark");
         assert!(settings.line_numbers);
+    }
+
+    #[test]
+    fn merge_prefers_non_default_values() {
+        let base = EditorSettings::default();
+        let layer = EditorSettings {
+            theme: "light".to_string(),
+            font_size: 18.0,
+            ..Default::default()
+        };
+        let merged = base.merge(&layer);
+        assert_eq!(merged.theme, "light");
+        assert_eq!(merged.font_size, 18.0);
+        assert!(merged.line_numbers);
     }
 }
