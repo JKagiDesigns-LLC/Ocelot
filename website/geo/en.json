@@ -1,0 +1,22 @@
+{
+  "lang": "en",
+  "name": "English",
+  "dir": "ltr",
+  "strings": {
+    "nav_home": "Home",
+    "nav_marketplace": "Marketplace",
+    "nav_support": "Support",
+    "hero_title": "Code at native speed.",
+    "hero_tagline": "Ocelot is a code editor built in Rust with a native GUI — no Electron runtime, no garbage collector. VSCode-compatible extensions, first-class language servers, and an AI assistant that works with any provider.",
+    "cta_download": "Download preview",
+    "cta_marketplace": "Browse extensions",
+    "section_features": "Features",
+    "section_roadmap": "Roadmap",
+    "section_download": "Download",
+    "download_linux": "Linux x64",
+    "download_windows": "Windows x64",
+    "download_macos_arm": "macOS Apple Silicon",
+    "download_macos_intel": "macOS Intel",
+    "footer_donate": "☕ Donate"
+  }
+}

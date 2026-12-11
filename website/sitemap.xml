@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://ocelot-ide.com/</loc>
+    <lastmod>2026-12-10</lastmod>
+    <priority>1.0</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ocelot-ide.com/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ocelot-ide.com/" />
+  </url>
+  <url>
+    <loc>https://ocelot-ide.com/marketplace.html</loc>
+    <lastmod>2026-12-10</lastmod>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ocelot-ide.com/marketplace.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ocelot-ide.com/marketplace.html" />
+  </url>
+  <url>
+    <loc>https://ocelot-ide.com/support.html</loc>
+    <lastmod>2026-12-10</lastmod>
+    <priority>0.6</priority>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ocelot-ide.com/support.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ocelot-ide.com/support.html" />
+  </url>
+</urlset>

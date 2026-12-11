@@ -1,8 +1,10 @@
 //! Source Control Management panel for Ocelot GUI.
 //!
 //! Displays current branch, changed files with statuses, and buttons for common SCM operations.
-//! Supports Git and SVN repositories.
+//! Supports Git repositories with full read/write actions; SVN is detected but left as a stub
+//! because the project currently targets Git workflows.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::process::Command;
 
@@ -13,26 +15,44 @@ pub struct ChangedFile {
     pub path: String,
 }
 
+/// Result of running a git command for the UI to display.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandResult {
+    pub success: bool,
+    pub message: String,
+}
+
 /// Represents the state of the SCM panel.
 #[derive(Debug)]
 pub struct ScmPanel {
+    pub project_root: String,
     pub current_branch: String,
     pub changed_files: Vec<ChangedFile>,
     pub is_svn: bool,
+    pub commit_message: String,
+    pub selected_path: Option<String>,
+    pub diff_text: String,
+    pub last_result: Option<CommandResult>,
 }
 
 impl ScmPanel {
     /// Creates a new SCM panel by detecting the repository type and loading its state.
     pub fn new(project_root: &str) -> Self {
+        let root = project_root.to_string();
         if fs::metadata(format!("{}/.git", project_root)).is_ok() {
-            Self::load_git_repo(project_root)
+            Self::load_git_repo(&root)
         } else if fs::metadata(format!("{}/.svn", project_root)).is_ok() {
-            Self::load_svn_repo(project_root)
+            Self::load_svn_repo(&root)
         } else {
             Self {
+                project_root: root,
                 current_branch: "No repository".to_string(),
                 changed_files: vec![],
                 is_svn: false,
+                commit_message: String::new(),
+                selected_path: None,
+                diff_text: String::new(),
+                last_result: None,
             }
         }
     }
@@ -77,19 +97,131 @@ impl ScmPanel {
         let changed_files = Self::get_changed_files(project_root);
 
         Self {
+            project_root: project_root.to_string(),
             current_branch,
             changed_files,
             is_svn: false,
+            commit_message: String::new(),
+            selected_path: None,
+            diff_text: String::new(),
+            last_result: None,
         }
     }
 
     /// Loads an SVN repository's state (stub implementation).
-    fn load_svn_repo(_project_root: &str) -> Self {
+    fn load_svn_repo(project_root: &str) -> Self {
         Self {
+            project_root: project_root.to_string(),
             current_branch: "SVN repository (stub)".to_string(),
             changed_files: vec![],
             is_svn: true,
+            commit_message: String::new(),
+            selected_path: None,
+            diff_text: String::new(),
+            last_result: None,
         }
+    }
+
+    /// Runs a git command in the project root, returning a UI-friendly result.
+    fn run_git(&self, args: &[&str]) -> CommandResult {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&self.project_root)
+            .output();
+        match output {
+            Ok(output) => {
+                let mut message = String::from_utf8_lossy(&output.stdout).to_string();
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let _ = write!(
+                        message,
+                        "{}{}",
+                        if message.is_empty() { "" } else { "\n" },
+                        stderr
+                    );
+                }
+                CommandResult {
+                    success: output.status.success(),
+                    message: message.trim().to_string(),
+                }
+            }
+            Err(e) => CommandResult {
+                success: false,
+                message: format!("Failed to run git {}: {}", args.join(" "), e),
+            },
+        }
+    }
+
+    /// Refreshes branch and changed-files state.
+    pub fn refresh(&mut self) {
+        if self.is_svn {
+            return;
+        }
+        self.current_branch = Self::get_current_branch(&self.project_root);
+        self.changed_files = Self::get_changed_files(&self.project_root);
+        if let Some(path) = self.selected_path.clone() {
+            self.load_diff(&path);
+        }
+    }
+
+    /// Stages a single file.
+    pub fn stage(&mut self, path: &str) {
+        self.last_result = Some(self.run_git(&["add", "--", path]));
+        self.refresh();
+    }
+
+    /// Unstages a single file.
+    pub fn unstage(&mut self, path: &str) {
+        self.last_result = Some(self.run_git(&["reset", "HEAD", "--", path]));
+        self.refresh();
+    }
+
+    /// Stages all changes.
+    pub fn stage_all(&mut self) {
+        self.last_result = Some(self.run_git(&["add", "-A"]));
+        self.refresh();
+    }
+
+    /// Unstages all changes.
+    pub fn unstage_all(&mut self) {
+        self.last_result = Some(self.run_git(&["reset", "HEAD"]));
+        self.refresh();
+    }
+
+    /// Commits staged changes with the current message.
+    pub fn commit(&mut self) {
+        if self.commit_message.trim().is_empty() {
+            self.last_result = Some(CommandResult {
+                success: false,
+                message: "Commit message is required.".to_string(),
+            });
+            return;
+        }
+        self.last_result = Some(self.run_git(&["commit", "-m", &self.commit_message]));
+        self.refresh();
+    }
+
+    /// Pulls the current branch.
+    pub fn pull(&mut self) {
+        self.last_result = Some(self.run_git(&["pull"]));
+        self.refresh();
+    }
+
+    /// Pushes the current branch.
+    pub fn push(&mut self) {
+        self.last_result = Some(self.run_git(&["push"]));
+        self.refresh();
+    }
+
+    /// Loads the working-tree diff for a file.
+    pub fn load_diff(&mut self, path: &str) {
+        let result = self.run_git(&["diff", "--", path]);
+        self.diff_text = if result.success && result.message.is_empty() {
+            "No unstaged changes.".to_string()
+        } else {
+            result.message
+        };
+        self.selected_path = Some(path.to_string());
     }
 
     /// Gets the current branch name from a Git repository.
@@ -97,7 +229,14 @@ impl ScmPanel {
         let head_path = format!("{}/.git/HEAD", project_root);
         if let Ok(content) = fs::read_to_string(&head_path) {
             let parsed = Self::parse_head_ref(&content);
-            if parsed.len() > 8 {
+            if parsed.starts_with("ref: refs/heads/") {
+                // Should already be stripped, but guard anyway.
+                return parsed
+                    .strip_prefix("ref: refs/heads/")
+                    .unwrap_or(&parsed)
+                    .to_string();
+            }
+            if parsed.len() > 8 && !parsed.starts_with("refs/") {
                 return format!("{} (detached)", &parsed[..8]);
             }
             return parsed;
@@ -156,6 +295,9 @@ impl ScmPanel {
         ui.horizontal(|ui| {
             ui.label("Branch:");
             ui.colored_label(egui::Color32::GREEN, &self.current_branch);
+            if ui.button("Refresh").clicked() {
+                self.refresh();
+            }
         });
 
         ui.separator();
@@ -163,49 +305,100 @@ impl ScmPanel {
         if self.changed_files.is_empty() {
             ui.label("No changes");
         } else {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for file in &self.changed_files {
-                    ui.horizontal(|ui| {
-                        let status_color = match file.status.as_str() {
-                            "M" => egui::Color32::YELLOW,
-                            "A" => egui::Color32::GREEN,
-                            "D" => egui::Color32::RED,
-                            "??" => egui::Color32::LIGHT_BLUE,
-                            _ => egui::Color32::WHITE,
-                        };
-                        ui.colored_label(status_color, &file.status);
-                        ui.label(&file.path);
-                    });
-                }
-            });
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    // Snapshot the file list so egui interactions can mutate self without borrow conflicts.
+                    let files: Vec<(ChangedFile, bool)> = self
+                        .changed_files
+                        .iter()
+                        .map(|f| (f.clone(), self.selected_path.as_ref() == Some(&f.path)))
+                        .collect();
+                    for (file, is_selected) in files {
+                        let path = file.path.clone();
+                        let status = file.status.clone();
+                        let response = ui.horizontal(|ui| {
+                            let status_color = match status.as_str() {
+                                "M" => egui::Color32::YELLOW,
+                                "A" => egui::Color32::GREEN,
+                                "D" => egui::Color32::RED,
+                                "??" => egui::Color32::LIGHT_BLUE,
+                                _ => egui::Color32::WHITE,
+                            };
+                            ui.colored_label(status_color, &status);
+                            ui.selectable_label(is_selected, &path)
+                        });
+                        response.inner.context_menu(|ui| {
+                            if ui.button("Stage").clicked() {
+                                self.stage(&path);
+                                ui.close_menu();
+                            }
+                            if ui.button("Unstage").clicked() {
+                                self.unstage(&path);
+                                ui.close_menu();
+                            }
+                            if ui.button("Show diff").clicked() {
+                                self.load_diff(&path);
+                                ui.close_menu();
+                            }
+                        });
+                        if response.inner.clicked() {
+                            self.load_diff(&path);
+                        }
+                    }
+                });
         }
 
         ui.separator();
 
         ui.horizontal(|ui| {
             if ui.button("Stage All").clicked() {
-                // Implementation would go here
+                self.stage_all();
             }
             if ui.button("Unstage All").clicked() {
-                // Implementation would go here
+                self.unstage_all();
             }
         });
 
-        ui.add(egui::TextEdit::singleline(&mut String::new()).hint_text("Commit message"));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.commit_message)
+                .hint_text("Commit message")
+                .desired_width(f32::INFINITY),
+        );
         if ui.button("Commit").clicked() {
-            // Implementation would go here
+            self.commit();
         }
 
         ui.separator();
 
         ui.horizontal(|ui| {
             if ui.button("Pull").clicked() {
-                // Implementation would go here
+                self.pull();
             }
             if ui.button("Push").clicked() {
-                // Implementation would go here
+                self.push();
             }
         });
+
+        if !self.diff_text.is_empty() {
+            ui.separator();
+            ui.label("Diff");
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    ui.monospace(&self.diff_text);
+                });
+        }
+
+        if let Some(result) = &self.last_result {
+            ui.separator();
+            let color = if result.success {
+                egui::Color32::GREEN
+            } else {
+                egui::Color32::RED
+            };
+            ui.colored_label(color, &result.message);
+        }
     }
 }
 
@@ -300,5 +493,26 @@ mod tests {
         let expected = "a1b2c3d4e5f67890";
         let parsed = ScmPanel::parse_head_ref(content);
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn test_run_git_in_non_repository() {
+        let panel = ScmPanel::new("/nonexistent/path/that/does/not/exist");
+        let result = panel.run_git(&["status", "--short"]);
+        assert!(!result.success);
+        assert!(result.message.contains("Failed to run git"));
+    }
+
+    #[test]
+    fn test_commit_requires_message() {
+        let mut panel = ScmPanel::new("/nonexistent/path");
+        panel.commit();
+        assert!(matches!(
+            panel.last_result,
+            Some(CommandResult { success: false, .. })
+        ));
+        if let Some(result) = panel.last_result {
+            assert_eq!(result.message, "Commit message is required.");
+        }
     }
 }
