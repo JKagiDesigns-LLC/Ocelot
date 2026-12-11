@@ -2552,6 +2552,7 @@ dependencies = [
  "egui",
  "ocelot_ai",
  "ocelot_core",
+ "ocelot_debug",
  "ocelot_extension_host",
  "ocelot_lsp",
  "reqwest",

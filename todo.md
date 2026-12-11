@@ -110,8 +110,16 @@ Done earlier today:
 
 ## Ocelot VS Code parity: Debug Adapter Protocol (DAP) stub
 
-- [ ] Add DebugAdapter struct in new ocelot_debug crate or existing crate
-- [ ] Implement DAP message framing (Content-Length headers) and basic launch/initialize
+- [x] Add DebugAdapter struct in new ocelot_debug crate or existing crate
+- [x] Implement DAP message framing (Content-Length headers) and basic launch/initialize
 - [ ] Wire DAP start/stop to existing debug panel commands
-- [ ] Add tests for DAP message framing
+- [x] Add tests for DAP message framing
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: wire DAP client into GUI debug panel
+
+- [ ] Add ocelot_debug dependency to ocelot_gui
+- [ ] Add debug_adapter field and start/stop helpers to OcelotApp
+- [ ] Update debug panel Start/Stop buttons to launch/terminate configured adapter
+- [ ] Add tests for debug panel state transitions
 - [ ] Run pre-commit gate and commit/push

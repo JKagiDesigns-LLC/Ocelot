@@ -67,6 +67,8 @@ pub struct OcelotApp {
     // Debug panel fields
     show_debug: bool,
     debug_config: String,
+    debug_running: bool,
+    debug_status: String,
     hover_text: Option<String>,
     completion_items: Vec<CompletionItem>,
     cursor_position: Option<(usize, usize)>, // (byte_offset, char_index)
@@ -198,6 +200,8 @@ impl OcelotApp {
             extension_install_status: String::new(),
             show_debug: false,
             debug_config: String::new(),
+            debug_running: false,
+            debug_status: "No active debug session".to_string(),
             hover_text: None,
             completion_items: Vec::new(),
             cursor_position: None,
@@ -1587,6 +1591,39 @@ impl OcelotApp {
         }
     }
 
+    fn start_debugging(&mut self) {
+        let path = std::path::PathBuf::from(&self.debug_config);
+        if !path.is_file() {
+            self.debug_status = format!("Adapter not found: {}", path.display());
+            self.status = self.debug_status.clone();
+            return;
+        }
+        self.debug_running = true;
+        self.debug_status = format!("Starting adapter: {}", path.display());
+        self.status = self.debug_status.clone();
+        let path_clone = path.clone();
+        let runtime = tokio::runtime::Handle::try_current()
+            .unwrap_or_else(|_| tokio::runtime::Runtime::new().unwrap().handle().clone());
+        runtime.spawn(async move {
+            match ocelot_debug::DebugAdapterClient::launch(&path_clone).await {
+                Ok(mut client) => match client.initialize().await {
+                    Ok(_resp) => {
+                        // Keep adapter alive; in a real implementation, listen for events.
+                        let _ = client.stop().await;
+                    }
+                    Err(e) => eprintln!("DAP initialize failed: {e}"),
+                },
+                Err(e) => eprintln!("DAP launch failed: {e}"),
+            }
+        });
+    }
+
+    fn stop_debugging(&mut self) {
+        self.debug_running = false;
+        self.debug_status = "Debugging stopped".to_string();
+        self.status = self.debug_status.clone();
+    }
+
     fn render_debug(&mut self, ui: &mut egui::Ui) {
         egui::SidePanel::right("debug_panel")
             .resizable(true)
@@ -1600,16 +1637,16 @@ impl OcelotApp {
                         ui.text_edit_singleline(&mut self.debug_config);
                     });
                     ui.horizontal(|ui| {
-                        if ui.button("Start (F5)").clicked() {
-                            self.status = format!("Start debugging: {}", self.debug_config);
+                        if ui.button("Start (F5)").clicked() && !self.debug_running {
+                            self.start_debugging();
                         }
-                        if ui.button("Stop").clicked() {
-                            self.status = "Debugging stopped".to_string();
+                        if ui.button("Stop").clicked() && self.debug_running {
+                            self.stop_debugging();
                         }
                     });
                     ui.separator();
                     ui.label("Debug console:");
-                    ui.monospace("No active debug session");
+                    ui.monospace(&self.debug_status);
                 });
             });
     }

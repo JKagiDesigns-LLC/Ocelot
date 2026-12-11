@@ -13,6 +13,7 @@ ocelot_ai = { version = "0.1.0", path = "../ocelot_ai" }
 ocelot_core = { version = "0.1.0", path = "../ocelot_core" }
 ocelot_extension_host = { version = "0.1.0", path = "../ocelot_extension_host" }
 ocelot_lsp = { version = "0.1.0", path = "../ocelot_lsp" }
+ocelot_debug = { version = "0.1.0", path = "../ocelot_debug" }
 reqwest = { version = "0.13.3", features = ["json"] }
 rfd = "0.17.2"
 serde_json = "1.0.157"
