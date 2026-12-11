@@ -103,3 +103,12 @@ Done earlier today:
 - [ ] Implement actual vertical split editor layout
 - [ ] Add tests for pure helpers
 - [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: actual split editor panes
+
+- [ ] Add EditorView pane model and replace active_file_index with panes list
+- [ ] Implement split editor command to duplicate current view
+- [ ] Render split panes side by side with per-pane tab bars
+- [ ] Add close-pane and switch-pane support
+- [ ] Add unit tests for pane model logic
+- [ ] Run pre-commit gate and commit/push

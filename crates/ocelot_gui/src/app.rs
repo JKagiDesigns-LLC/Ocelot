@@ -44,7 +44,8 @@ pub struct OcelotApp {
     replace_text: String,
     find_current: usize,
     open_files: Vec<(std::path::PathBuf, Buffer)>,
-    active_file_index: usize,
+    panes: Vec<EditorView>,
+    active_pane: usize,
     show_global_search: bool,
     global_search_query: String,
     global_search_results: Vec<(std::path::PathBuf, usize, String)>,
@@ -67,6 +68,12 @@ pub struct OcelotApp {
     debug_config: String,
     hover_text: Option<String>,
     completion_items: Vec<String>,
+}
+
+/// A view into an open file tab.
+#[derive(Clone, Copy, Debug, Default)]
+struct EditorView {
+    tab_index: usize,
 }
 
 impl Default for OcelotApp {
@@ -109,7 +116,8 @@ impl OcelotApp {
             replace_text: String::new(),
             find_current: 0,
             open_files: Vec::new(),
-            active_file_index: 0,
+            panes: vec![EditorView::default()],
+            active_pane: 0,
             show_global_search: false,
             global_search_query: String::new(),
             global_search_results: Vec::new(),
@@ -150,11 +158,11 @@ impl OcelotApp {
             let buffer = Buffer::new(text.clone());
             self.file_path = Some(path.to_path_buf());
             if let Some(idx) = self.open_files.iter().position(|(p, _)| p == path) {
-                self.active_file_index = idx;
+                self.panes[self.active_pane].tab_index = idx;
                 self.buffer = self.open_files[idx].1.clone();
             } else {
                 self.open_files.push((path.to_path_buf(), buffer.clone()));
-                self.active_file_index = self.open_files.len() - 1;
+                self.panes[self.active_pane].tab_index = self.open_files.len() - 1;
                 self.buffer = buffer;
             }
             self.status = format!("Opened {}", path.display());
@@ -383,62 +391,7 @@ impl OcelotApp {
         }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            ui.vertical(|ui| {
-                self.render_tab_bar(ui);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let active_text =
-                        if let Some((_, b)) = self.open_files.get_mut(self.active_file_index) {
-                            b.text()
-                        } else {
-                            self.buffer.text()
-                        };
-                    let mut text = active_text;
-                    let prev_len = text.len();
-                    let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
-                        self.syntax_layout_job(ui, string, wrap_width)
-                    };
-                    let output = egui::TextEdit::multiline(&mut text)
-                        .desired_width(f32::INFINITY)
-                        .font(egui::TextStyle::Monospace)
-                        .layouter(&mut layouter)
-                        .show(ui);
-                    if text.len() != prev_len || output.response.changed() {
-                        let new_buffer = Buffer::new(text);
-                        if let Some((_, b)) = self.open_files.get_mut(self.active_file_index) {
-                            *b = new_buffer.clone();
-                        }
-                        self.buffer = new_buffer;
-                        self.find_current = 0;
-                    }
-                    for result in self.lsp_worker.poll_results() {
-                        if result.method == "textDocument/hover" {
-                            self.hover_text = result.data;
-                        } else if result.method == "textDocument/completion" {
-                            self.completion_items =
-                                result.data.map(|d| vec![d]).unwrap_or_default();
-                        } else if let Some(err) = result.error {
-                            self.status = format!("LSP {} error: {}", result.method, err);
-                        }
-                    }
-                    if let Some(hover) = &self.hover_text {
-                        egui::show_tooltip_at_pointer(
-                            ui.ctx(),
-                            ui.layer_id(),
-                            egui::Id::new("hover_tooltip"),
-                            |ui| {
-                                ui.label(hover);
-                            },
-                        );
-                    }
-                    if !self.ai_suggestion.is_empty() && !self.ai_pending {
-                        ui.label(
-                            egui::RichText::new(&self.ai_suggestion)
-                                .monospace()
-                                .color(egui::Color32::GRAY),
-                        );
-                    }
-                });
-            });
+            self.render_panes(ui);
         });
 
         // Render panels
@@ -463,7 +416,116 @@ impl OcelotApp {
         }
     }
 
-    fn render_tab_bar(&mut self, ui: &mut egui::Ui) {
+    fn split_active_pane(&mut self) {
+        if self.panes.len() >= 4 {
+            self.status = "Maximum of 4 editor panes".to_string();
+            return;
+        }
+        let view = self.panes[self.active_pane];
+        self.panes.push(view);
+        self.active_pane = self.panes.len() - 1;
+        self.status = format!("Split editor: {} panes", self.panes.len());
+    }
+
+    #[allow(dead_code)]
+    fn close_pane(&mut self, pane_index: usize) {
+        if self.panes.len() <= 1 {
+            return;
+        }
+        self.panes.remove(pane_index);
+        if self.active_pane >= self.panes.len() {
+            self.active_pane = self.panes.len() - 1;
+        }
+    }
+
+    fn render_panes(&mut self, ui: &mut egui::Ui) {
+        if self.panes.len() == 1 {
+            self.render_pane(ui, 0);
+            return;
+        }
+        let n = self.panes.len();
+        for idx in 0..n {
+            let available = ui.available_size_before_wrap();
+            let width = available.x / n as f32;
+            let (_, rect) = ui.allocate_space(egui::vec2(width, available.y));
+            let mut child_ui =
+                ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()));
+            self.render_pane(&mut child_ui, idx);
+            if idx + 1 < n {
+                ui.separator();
+            }
+        }
+    }
+
+    fn render_pane(&mut self, ui: &mut egui::Ui, pane_index: usize) {
+        ui.vertical(|ui| {
+            self.render_tab_bar_for_pane(ui, pane_index);
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let active_text = if let Some((_, b)) =
+                    self.open_files.get_mut(self.panes[pane_index].tab_index)
+                {
+                    b.text()
+                } else {
+                    self.buffer.text()
+                };
+                let mut text = active_text;
+                let prev_len = text.len();
+                let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
+                    self.syntax_layout_job(ui, string, wrap_width)
+                };
+                let output = egui::TextEdit::multiline(&mut text)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace)
+                    .layouter(&mut layouter)
+                    .show(ui);
+                if text.len() != prev_len || output.response.changed() {
+                    let new_buffer = Buffer::new(text);
+                    if let Some((_, b)) = self.open_files.get_mut(self.panes[pane_index].tab_index)
+                    {
+                        *b = new_buffer.clone();
+                    }
+                    if pane_index == self.active_pane {
+                        self.buffer = new_buffer.clone();
+                    }
+                    self.find_current = 0;
+                }
+                if pane_index == self.active_pane {
+                    for result in self.lsp_worker.poll_results() {
+                        if result.method == "textDocument/hover" {
+                            self.hover_text = result.data;
+                        } else if result.method == "textDocument/completion" {
+                            self.completion_items =
+                                result.data.map(|d| vec![d]).unwrap_or_default();
+                        } else if let Some(err) = result.error {
+                            self.status = format!("LSP {} error: {}", result.method, err);
+                        }
+                    }
+                    if let Some(hover) = &self.hover_text {
+                        egui::show_tooltip_at_pointer(
+                            ui.ctx(),
+                            ui.layer_id(),
+                            egui::Id::new("hover_tooltip"),
+                            |ui| {
+                                ui.label(hover);
+                            },
+                        );
+                    }
+                }
+                if !self.ai_suggestion.is_empty()
+                    && !self.ai_pending
+                    && pane_index == self.active_pane
+                {
+                    ui.label(
+                        egui::RichText::new(&self.ai_suggestion)
+                            .monospace()
+                            .color(egui::Color32::GRAY),
+                    );
+                }
+            });
+        });
+    }
+
+    fn render_tab_bar_for_pane(&mut self, ui: &mut egui::Ui, pane_index: usize) {
         if self.open_files.is_empty() {
             return;
         }
@@ -475,12 +537,14 @@ impl OcelotApp {
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("untitled");
-                    let selected = i == self.active_file_index;
+                    let selected = i == self.panes[pane_index].tab_index;
                     let response = ui.selectable_label(selected, name);
                     if response.clicked() {
-                        self.active_file_index = i;
-                        self.buffer = self.open_files[i].1.clone();
-                        self.file_path = Some(path.clone());
+                        self.panes[pane_index].tab_index = i;
+                        if pane_index == self.active_pane {
+                            self.buffer = self.open_files[i].1.clone();
+                            self.file_path = Some(path.clone());
+                        }
                     }
                     if ui.small_button("×").clicked() {
                         close_index = Some(i);
@@ -488,12 +552,16 @@ impl OcelotApp {
                 }
                 if let Some(i) = close_index {
                     self.open_files.remove(i);
-                    if self.active_file_index >= self.open_files.len()
-                        && !self.open_files.is_empty()
-                    {
-                        self.active_file_index = self.open_files.len() - 1;
+                    for pane in &mut self.panes {
+                        if pane.tab_index > i {
+                            pane.tab_index -= 1;
+                        } else if pane.tab_index == i && !self.open_files.is_empty() {
+                            pane.tab_index = pane.tab_index.min(self.open_files.len() - 1);
+                        }
                     }
-                    if let Some((path, buffer)) = self.open_files.get(self.active_file_index) {
+                    if let Some((path, buffer)) =
+                        self.open_files.get(self.panes[self.active_pane].tab_index)
+                    {
                         self.file_path = Some(path.clone());
                         self.buffer = buffer.clone();
                     } else {
@@ -682,6 +750,13 @@ impl OcelotApp {
                     "workbench.view.extensions" => {
                         self.show_extensions = true;
                     }
+                    "workbench.action.installExtensions" => {
+                        self.show_extensions = true;
+                        self.search_marketplace();
+                    }
+                    "workbench.action.splitEditor" => {
+                        self.split_active_pane();
+                    }
                     _ => {}
                 }
             }
@@ -689,14 +764,14 @@ impl OcelotApp {
     }
 
     fn sync_active_tab(&mut self) {
-        if let Some((path, _)) = self.open_files.get(self.active_file_index) {
+        if let Some((path, _)) = self.open_files.get(self.panes[self.active_pane].tab_index) {
             self.file_path = Some(path.clone());
         }
     }
 
     fn save_current_file(&mut self) {
         self.sync_active_tab();
-        if let Some((path, buffer)) = self.open_files.get(self.active_file_index) {
+        if let Some((path, buffer)) = self.open_files.get(self.panes[self.active_pane].tab_index) {
             if let Err(e) = std::fs::write(path, buffer.text()) {
                 self.status = format!("Failed to save: {e}");
             } else {
@@ -1336,5 +1411,33 @@ mod tests {
         let mut app = OcelotApp::new(&egui::Context::default());
         app.settings.theme = "light".to_string();
         assert_eq!(app.settings.theme, "light");
+    }
+
+    #[test]
+    fn split_pane_duplicates_active_view() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        assert_eq!(app.panes.len(), 1);
+        app.split_active_pane();
+        assert_eq!(app.panes.len(), 2);
+        assert_eq!(app.panes[0].tab_index, app.panes[1].tab_index);
+        assert_eq!(app.active_pane, 1);
+    }
+
+    #[test]
+    fn split_pane_capped_at_four() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        for _ in 0..5 {
+            app.split_active_pane();
+        }
+        assert_eq!(app.panes.len(), 4);
+    }
+
+    #[test]
+    fn close_pane_reduces_count() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.split_active_pane();
+        app.close_pane(0);
+        assert_eq!(app.panes.len(), 1);
+        assert_eq!(app.active_pane, 0);
     }
 }
