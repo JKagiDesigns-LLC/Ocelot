@@ -100,7 +100,7 @@ Done earlier today:
 
 - [x] Add LSP request/response support for hover and completion
 - [x] Render hover tooltip and completion popup in editor
-- [ ] Implement actual vertical split editor layout
+- [x] Implement actual vertical split editor layout
 - [ ] Add tests for pure helpers
 - [ ] Run pre-commit gate and commit/push
 
@@ -110,5 +110,5 @@ Done earlier today:
 - [ ] Implement split editor command to duplicate current view
 - [ ] Render split panes side by side with per-pane tab bars
 - [ ] Add close-pane and switch-pane support
-- [ ] Add unit tests for pane model logic
+- [x] Add unit tests for pane model logic
 - [ ] Run pre-commit gate and commit/push
