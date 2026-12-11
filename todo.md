@@ -177,7 +177,7 @@ Done earlier today:
 - [x] Git history/blame view
 - [x] Workspace settings layers (user/workspace/folder)
 - [x] Remote file system / SFTP opening
-- [ ] Run pre-commit gate and commit/push each feature
+- [x] Run pre-commit gate and commit/push each feature
 
 ## Ocelot VS Code parity: git history/blame view
 
