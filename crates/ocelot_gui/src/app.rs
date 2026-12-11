@@ -378,10 +378,14 @@ impl OcelotApp {
                         };
                     let mut text = active_text;
                     let prev_len = text.len();
+                    let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
+                        self.syntax_layout_job(ui, string, wrap_width)
+                    };
                     let response = ui.add(
                         egui::TextEdit::multiline(&mut text)
                             .desired_width(f32::INFINITY)
-                            .font(egui::TextStyle::Monospace),
+                            .font(egui::TextStyle::Monospace)
+                            .layouter(&mut layouter),
                     );
                     if text.len() != prev_len || response.changed() {
                         let new_buffer = Buffer::new(text);
@@ -390,9 +394,6 @@ impl OcelotApp {
                         }
                         self.buffer = new_buffer;
                         self.find_current = 0;
-                        if let Some(path) = &self.file_path {
-                            let _highlights = highlight_text_for_path(path, &self.buffer.text());
-                        }
                     }
                     if !self.ai_suggestion.is_empty() && !self.ai_pending {
                         ui.label(
@@ -827,6 +828,91 @@ impl OcelotApp {
 
     fn to_egui_color(c: Color) -> egui::Color32 {
         egui::Color32::from_rgb(c.r, c.g, c.b)
+    }
+
+    /// Build a LayoutJob that applies syntax highlighting to the given text.
+    fn syntax_layout_job(
+        &self,
+        ui: &egui::Ui,
+        text: &str,
+        wrap_width: f32,
+    ) -> std::sync::Arc<egui::Galley> {
+        use egui::{FontId, TextFormat};
+
+        let mut job = egui::text::LayoutJob::default();
+        let default_format = TextFormat {
+            font_id: FontId::monospace(self.settings.font_size),
+            color: ui.visuals().text_color(),
+            ..Default::default()
+        };
+
+        let spans = self
+            .file_path
+            .as_ref()
+            .map(|path| highlight_text_for_path(path, text))
+            .unwrap_or_default();
+
+        if spans.is_empty() {
+            job.append(text, 0.0, default_format);
+        } else {
+            let mut last = 0;
+            for span in &spans {
+                if span.start > last {
+                    job.append(
+                        &text[last..span.start.min(text.len())],
+                        0.0,
+                        default_format.clone(),
+                    );
+                }
+                let chunk = &text[span.start..span.end.min(text.len())];
+                let mut fmt = default_format.clone();
+                fmt.color = self.highlight_color(span.kind, ui);
+                job.append(chunk, 0.0, fmt);
+                last = span.end;
+            }
+            if last < text.len() {
+                job.append(&text[last..], 0.0, default_format);
+            }
+        }
+
+        job.wrap.max_width = wrap_width;
+        job.wrap.break_anywhere = false;
+        ui.fonts(|f| f.layout_job(job))
+    }
+
+    fn highlight_color(
+        &self,
+        kind: ocelot_core::syntax::HighlightKind,
+        ui: &egui::Ui,
+    ) -> egui::Color32 {
+        use ocelot_core::syntax::HighlightKind;
+        let theme_color = |name: &str| {
+            self.theme_registry
+                .get(&self.settings.theme)
+                .and_then(|t| t.get(name))
+                .map(|c| egui::Color32::from_rgb(c.r, c.g, c.b))
+        };
+        match kind {
+            HighlightKind::Comment => theme_color("comment").unwrap_or(egui::Color32::GRAY),
+            HighlightKind::Keyword => {
+                theme_color("keyword").unwrap_or(egui::Color32::from_rgb(255, 120, 120))
+            }
+            HighlightKind::String => {
+                theme_color("string").unwrap_or(egui::Color32::from_rgb(160, 210, 120))
+            }
+            HighlightKind::Number => {
+                theme_color("number").unwrap_or(egui::Color32::from_rgb(120, 180, 255))
+            }
+            HighlightKind::Function => {
+                theme_color("function").unwrap_or(egui::Color32::from_rgb(255, 200, 120))
+            }
+            HighlightKind::Type => {
+                theme_color("type").unwrap_or(egui::Color32::from_rgb(120, 220, 255))
+            }
+            HighlightKind::Variable => theme_color("variable").unwrap_or(ui.visuals().text_color()),
+            HighlightKind::Operator => theme_color("operator").unwrap_or(ui.visuals().text_color()),
+            HighlightKind::Punctuation | HighlightKind::Other => ui.visuals().text_color(),
+        }
     }
 
     /// Renders the integrated terminal panel at the bottom.

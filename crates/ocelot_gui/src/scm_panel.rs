@@ -33,6 +33,8 @@ pub struct ScmPanel {
     pub selected_path: Option<String>,
     pub diff_text: String,
     pub last_result: Option<CommandResult>,
+    pub branches: Vec<String>,
+    pub new_branch_name: String,
 }
 
 impl ScmPanel {
@@ -53,6 +55,8 @@ impl ScmPanel {
                 selected_path: None,
                 diff_text: String::new(),
                 last_result: None,
+                branches: Vec::new(),
+                new_branch_name: String::new(),
             }
         }
     }
@@ -105,6 +109,8 @@ impl ScmPanel {
             selected_path: None,
             diff_text: String::new(),
             last_result: None,
+            branches: Self::list_branches(project_root),
+            new_branch_name: String::new(),
         }
     }
 
@@ -119,6 +125,8 @@ impl ScmPanel {
             selected_path: None,
             diff_text: String::new(),
             last_result: None,
+            branches: Vec::new(),
+            new_branch_name: String::new(),
         }
     }
 
@@ -222,6 +230,35 @@ impl ScmPanel {
             result.message
         };
         self.selected_path = Some(path.to_string());
+    }
+
+    /// Lists local branches in a Git repository.
+    fn list_branches(project_root: &str) -> Vec<String> {
+        let output = Command::new("git")
+            .args(["branch", "--format=%(refname:short)"])
+            .current_dir(project_root)
+            .output();
+        match output {
+            Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Switches to an existing branch.
+    pub fn checkout_branch(&mut self, branch: &str) {
+        self.last_result = Some(self.run_git(&["checkout", branch]));
+        self.refresh();
+    }
+
+    /// Creates and switches to a new branch.
+    pub fn create_branch(&mut self, name: &str) {
+        self.last_result = Some(self.run_git(&["checkout", "-b", name]));
+        self.new_branch_name.clear();
+        self.refresh();
     }
 
     /// Gets the current branch name from a Git repository.

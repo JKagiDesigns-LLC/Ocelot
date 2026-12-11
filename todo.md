@@ -64,3 +64,11 @@ Done earlier today:
 - [x] Add keybindings/commands for terminal, settings, extensions panels
 - [x] Add tests for pure logic where possible
 - [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: syntax highlighting, SCM branches, undo/redo
+
+- [x] Implement actual rendered syntax highlighting in editor using tree-sitter spans
+- [x] Add branch list + branch switch/create/checkout to SCM panel
+- [x] Implement undo/redo stack per buffer with Ctrl+Z/Ctrl+Y keybindings
+- [ ] Add tests for new pure logic
+- [ ] Run pre-commit gate and commit/push
