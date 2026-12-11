@@ -103,7 +103,15 @@ Done earlier today:
 
 ## Ocelot VS Code parity: fine cursor-position LSP requests
 
-- [ ] Track cursor position from TextEdit output and compute line/column accurately
-- [ ] Trigger hover/completion LSP requests on demand (Ctrl+Hover / Ctrl+Space)
-- [ ] Add tests for position conversion in Buffer
+- [x] Track cursor position from TextEdit output and compute line/column accurately
+- [x] Trigger hover/completion LSP requests on demand (Ctrl+Hover / Ctrl+Space)
+- [x] Add tests for position conversion in Buffer
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: Debug Adapter Protocol (DAP) stub
+
+- [ ] Add DebugAdapter struct in new ocelot_debug crate or existing crate
+- [ ] Implement DAP message framing (Content-Length headers) and basic launch/initialize
+- [ ] Wire DAP start/stop to existing debug panel commands
+- [ ] Add tests for DAP message framing
 - [ ] Run pre-commit gate and commit/push

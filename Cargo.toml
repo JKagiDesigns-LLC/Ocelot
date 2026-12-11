@@ -3,6 +3,7 @@ members = [
     "crates/ocelot_core",
     "crates/ocelot_gui",
     "crates/ocelot_lsp",
+    "crates/ocelot_debug",
     "crates/ocelot_extension_host",
     "crates/ocelot_ai",
     "crates/ocelot_editor", "crates/ocelot_packaging",
