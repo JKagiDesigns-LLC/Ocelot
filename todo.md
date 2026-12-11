@@ -46,4 +46,12 @@ Done earlier today:
 - [x] Prioritize missing VS Code features with user-visible gaps
 - [x] Implement top-priority missing features
 - [x] Add tests for new features
-- [ ] Run pre-commit gate and deploy/commit
+- [x] Run pre-commit gate and deploy/commit
+
+## Ocelot VS Code parity: multi-file tabs + global search
+
+- [x] Implement multi-file tab bar in ocelot_gui app.rs
+- [x] Implement global search panel (workspace search by filename + content)
+- [x] Add core support where needed (open buffers list, workspace search)
+- [x] Add tests for new pure logic
+- [ ] Run pre-commit gate and commit/push

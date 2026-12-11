@@ -151,6 +151,12 @@ impl VscodeKeymap {
                     context: None,
                     action: Action::Command("workbench.action.replaceInFiles".to_string()),
                 },
+                KeyBinding {
+                    keys: vec![KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, 'f')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.globalSearch".to_string()),
+                },
             ],
         }
     }

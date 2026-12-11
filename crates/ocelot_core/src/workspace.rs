@@ -131,6 +131,25 @@ impl WorkspaceTree {
         }
         Ok(())
     }
+
+    /// Return every file path in the workspace recursively.
+    pub fn all_file_paths(&self) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        if let WorkspaceEntry::Directory { children, .. } = &self.root_entry {
+            collect_file_paths(children, &mut paths);
+        }
+        paths
+    }
+}
+
+fn collect_file_paths(entries: &[WorkspaceEntry], out: &mut Vec<PathBuf>) {
+    for entry in entries {
+        match entry {
+            WorkspaceEntry::File { path, .. } => out.push(path.clone()),
+            WorkspaceEntry::Directory { children, .. } => collect_file_paths(children, out),
+            WorkspaceEntry::None => {}
+        }
+    }
 }
 
 /// Recursively scan a directory into a sorted tree.

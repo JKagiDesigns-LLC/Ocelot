@@ -42,6 +42,11 @@ pub struct OcelotApp {
     find_text: String,
     replace_text: String,
     find_current: usize,
+    open_files: Vec<(std::path::PathBuf, Buffer)>,
+    active_file_index: usize,
+    show_global_search: bool,
+    global_search_query: String,
+    global_search_results: Vec<(std::path::PathBuf, usize, String)>,
 }
 
 impl Default for OcelotApp {
@@ -83,6 +88,11 @@ impl OcelotApp {
             find_text: String::new(),
             replace_text: String::new(),
             find_current: 0,
+            open_files: Vec::new(),
+            active_file_index: 0,
+            show_global_search: false,
+            global_search_query: String::new(),
+            global_search_results: Vec::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -99,8 +109,16 @@ impl OcelotApp {
 
     fn load_file(&mut self, path: &std::path::Path) {
         if let Ok(text) = std::fs::read_to_string(path) {
-            self.buffer = Buffer::new(text.clone());
+            let buffer = Buffer::new(text.clone());
             self.file_path = Some(path.to_path_buf());
+            if let Some(idx) = self.open_files.iter().position(|(p, _)| p == path) {
+                self.active_file_index = idx;
+                self.buffer = self.open_files[idx].1.clone();
+            } else {
+                self.open_files.push((path.to_path_buf(), buffer.clone()));
+                self.active_file_index = self.open_files.len() - 1;
+                self.buffer = buffer;
+            }
             self.status = format!("Opened {}", path.display());
             if let Some(root) = self.workspace_root.clone() {
                 let lang_id = path
@@ -320,35 +338,147 @@ impl OcelotApp {
             self.render_find_replace_bar(ui);
         }
 
+        if self.show_global_search {
+            egui::SidePanel::right("global_search").show_inside(ui, |ui| {
+                self.render_global_search(ui);
+            });
+        }
+
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut text = self.buffer.text();
-                let prev_len = text.len();
-                let response = ui.add(
-                    egui::TextEdit::multiline(&mut text)
-                        .desired_width(f32::INFINITY)
-                        .font(egui::TextStyle::Monospace),
-                );
-                if text.len() != prev_len || response.changed() {
-                    self.buffer = Buffer::new(text);
-                    self.find_current = 0;
-                    if let Some(path) = &self.file_path {
-                        let _highlights = highlight_text_for_path(path, &self.buffer.text());
-                    }
-                }
-                if !self.ai_suggestion.is_empty() && !self.ai_pending {
-                    ui.label(
-                        egui::RichText::new(&self.ai_suggestion)
-                            .monospace()
-                            .color(egui::Color32::GRAY),
+            ui.vertical(|ui| {
+                self.render_tab_bar(ui);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let active_text =
+                        if let Some((_, b)) = self.open_files.get_mut(self.active_file_index) {
+                            b.text()
+                        } else {
+                            self.buffer.text()
+                        };
+                    let mut text = active_text;
+                    let prev_len = text.len();
+                    let response = ui.add(
+                        egui::TextEdit::multiline(&mut text)
+                            .desired_width(f32::INFINITY)
+                            .font(egui::TextStyle::Monospace),
                     );
-                }
+                    if text.len() != prev_len || response.changed() {
+                        let new_buffer = Buffer::new(text);
+                        if let Some((_, b)) = self.open_files.get_mut(self.active_file_index) {
+                            *b = new_buffer.clone();
+                        }
+                        self.buffer = new_buffer;
+                        self.find_current = 0;
+                        if let Some(path) = &self.file_path {
+                            let _highlights = highlight_text_for_path(path, &self.buffer.text());
+                        }
+                    }
+                    if !self.ai_suggestion.is_empty() && !self.ai_pending {
+                        ui.label(
+                            egui::RichText::new(&self.ai_suggestion)
+                                .monospace()
+                                .color(egui::Color32::GRAY),
+                        );
+                    }
+                });
             });
         });
 
         if self.show_command_palette {
             self.render_command_palette(ui);
         }
+    }
+
+    fn render_tab_bar(&mut self, ui: &mut egui::Ui) {
+        if self.open_files.is_empty() {
+            return;
+        }
+        egui::ScrollArea::horizontal().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let mut close_index = None;
+                for (i, (path, _)) in self.open_files.iter().enumerate() {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("untitled");
+                    let selected = i == self.active_file_index;
+                    let response = ui.selectable_label(selected, name);
+                    if response.clicked() {
+                        self.active_file_index = i;
+                        self.buffer = self.open_files[i].1.clone();
+                        self.file_path = Some(path.clone());
+                    }
+                    if ui.small_button("×").clicked() {
+                        close_index = Some(i);
+                    }
+                }
+                if let Some(i) = close_index {
+                    self.open_files.remove(i);
+                    if self.active_file_index >= self.open_files.len()
+                        && !self.open_files.is_empty()
+                    {
+                        self.active_file_index = self.open_files.len() - 1;
+                    }
+                    if let Some((path, buffer)) = self.open_files.get(self.active_file_index) {
+                        self.file_path = Some(path.clone());
+                        self.buffer = buffer.clone();
+                    } else {
+                        self.file_path = None;
+                    }
+                }
+            });
+        });
+        ui.separator();
+    }
+
+    fn render_global_search(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Global Search");
+        ui.horizontal(|ui| {
+            ui.label("Query:");
+            ui.text_edit_singleline(&mut self.global_search_query);
+            if ui.button("Search").clicked() {
+                self.run_global_search();
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .max_height(400.0)
+            .show(ui, |ui| {
+                let results = self.global_search_results.clone();
+                for (path, line, preview) in &results {
+                    let label = format!("{}:{} {}", path.display(), line, preview);
+                    if ui.selectable_label(false, label).clicked() {
+                        self.load_file(path);
+                    }
+                }
+            });
+    }
+
+    fn run_global_search(&mut self) {
+        self.global_search_results.clear();
+        if self.global_search_query.is_empty() {
+            return;
+        }
+        let query = self.global_search_query.to_lowercase();
+        let paths = self.tree_panel.tree.all_file_paths();
+        for path in paths {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                for (i, line) in text.lines().enumerate() {
+                    if line.to_lowercase().contains(&query) {
+                        let preview = if line.len() > 80 {
+                            format!("{}...", &line[..80])
+                        } else {
+                            line.to_string()
+                        };
+                        self.global_search_results
+                            .push((path.clone(), i + 1, preview));
+                    }
+                }
+            }
+        }
+        self.status = format!(
+            "Global search found {} results",
+            self.global_search_results.len()
+        );
     }
 
     /// Handle an egui raw input event for keybindings.
@@ -450,6 +580,9 @@ impl OcelotApp {
                         self.show_find_replace = true;
                         self.find_current = 0;
                     }
+                    "workbench.action.globalSearch" => {
+                        self.show_global_search = true;
+                    }
                     "workbench.action.quit" => {}
                     "ocelot.action.toggleScm" => {
                         self.show_scm = !self.show_scm;
@@ -471,9 +604,16 @@ impl OcelotApp {
         }
     }
 
+    fn sync_active_tab(&mut self) {
+        if let Some((path, _)) = self.open_files.get(self.active_file_index) {
+            self.file_path = Some(path.clone());
+        }
+    }
+
     fn save_current_file(&mut self) {
-        if let Some(path) = &self.file_path {
-            if let Err(e) = std::fs::write(path, self.buffer.text()) {
+        self.sync_active_tab();
+        if let Some((path, buffer)) = self.open_files.get(self.active_file_index) {
+            if let Err(e) = std::fs::write(path, buffer.text()) {
                 self.status = format!("Failed to save: {e}");
             } else {
                 self.status = format!("Saved {}", path.display());
@@ -497,6 +637,7 @@ impl OcelotApp {
             ("Toggle Source Control", "ocelot.action.toggleScm"),
             ("Refresh Source Control", "ocelot.action.refreshScm"),
             ("Toggle Find/Replace", "workbench.action.find"),
+            ("Toggle Global Search", "workbench.action.globalSearch"),
             ("Toggle Command Palette", "workbench.action.showCommands"),
         ];
         let available: Vec<&(&str, &str)> = commands
