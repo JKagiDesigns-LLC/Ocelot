@@ -91,7 +91,7 @@ Done earlier today:
 ## Ocelot VS Code parity: split editor panes + auto-indent + LSP hover
 
 - [ ] Implement actual split editor pane layout (vertical/horizontal)
-- [ ] Add auto-indent on newline for brace languages
+- [x] Add auto-indent on newline for brace languages
 - [ ] Add LSP hover/completion rendering in editor popup
 - [ ] Add tests for new pure logic
 - [ ] Run pre-commit gate and commit/push
