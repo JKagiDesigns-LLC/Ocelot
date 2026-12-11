@@ -254,8 +254,8 @@ Done earlier today:
 - [x] 2. Auto-discover LSP servers and register capabilities dynamically
 - [x] 3. Wire go-to-definition, references, and document symbols via LSP
 - [x] 4. Add document symbol outline panel
-- [~] 5. Implement code actions and quick fixes
-- [ ] 6. Implement document and selection formatting
+- [x] 5. Implement code actions and quick fixes
+- [~] 6. Implement document and selection formatting
 - [ ] 7. Add parameter hints and signature help
 - [ ] 8. Add minimap, sticky scroll, and breadcrumbs
 - [ ] 9. Add activity bar and status bar extensions

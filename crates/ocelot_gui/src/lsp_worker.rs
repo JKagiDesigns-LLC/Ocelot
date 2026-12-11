@@ -73,6 +73,18 @@ enum LspRequest {
         character: u32,
         context: serde_json::Value,
     },
+    FormatDocument {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+    },
+    FormatRange {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        start_line: u32,
+        start_char: u32,
+        end_line: u32,
+        end_char: u32,
+    },
     CustomRequest {
         workspace_root: PathBuf,
         file_path: PathBuf,
@@ -213,28 +225,64 @@ impl LspWorker {
                                     .await;
                                 (method, res)
                             }
-                            LspRequest::CodeAction {
-                                workspace_root,
-                                file_path,
-                                line,
-                                character,
-                                context,
-                            } => {
-                                let method = "textDocument/codeAction".to_string();
-                                let params = serde_json::json!({
-                                    "textDocument": { "uri": format!("file://{}", file_path.display()) },
-                                    "range": {
-                                        "start": { "line": line, "character": character },
-                                        "end": { "line": line, "character": character }
-                                    },
-                                    "context": context,
-                                });
-                                let res = manager
-                                    .request(&workspace_root, &file_path, &method, params)
-                                    .await;
-                                (method, res)
-                            }
-                            LspRequest::CustomRequest {
+                              LspRequest::CodeAction {
+                                  workspace_root,
+                                  file_path,
+                                  line,
+                                  character,
+                                  context,
+                              } => {
+                                  let method = "textDocument/codeAction".to_string();
+                                  let params = serde_json::json!({
+                                      "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                      "range": {
+                                          "start": { "line": line, "character": character },
+                                          "end": { "line": line, "character": character }
+                                      },
+                                      "context": context,
+                                  });
+                                  let res = manager
+                                      .request(&workspace_root, &file_path, &method, params)
+                                      .await;
+                                  (method, res)
+                              }
+                              LspRequest::FormatDocument {
+                                  workspace_root,
+                                  file_path,
+                              } => {
+                                  let method = "textDocument/formatting".to_string();
+                                  let params = serde_json::json!({
+                                      "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                      "options": { "tabSize": 4, "insertSpaces": true }
+                                  });
+                                  let res = manager
+                                      .request(&workspace_root, &file_path, &method, params)
+                                      .await;
+                                  (method, res)
+                              }
+                              LspRequest::FormatRange {
+                                  workspace_root,
+                                  file_path,
+                                  start_line,
+                                  start_char,
+                                  end_line,
+                                  end_char,
+                              } => {
+                                  let method = "textDocument/rangeFormatting".to_string();
+                                  let params = serde_json::json!({
+                                      "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                      "range": {
+                                          "start": { "line": start_line, "character": start_char },
+                                          "end": { "line": end_line, "character": end_char }
+                                      },
+                                      "options": { "tabSize": 4, "insertSpaces": true }
+                                  });
+                                  let res = manager
+                                      .request(&workspace_root, &file_path, &method, params)
+                                      .await;
+                                  (method, res)
+                              }
+                              LspRequest::CustomRequest {
                                 workspace_root,
                                 file_path,
                                 method,
@@ -362,6 +410,34 @@ impl LspWorker {
             line,
             character,
             context,
+        });
+    }
+
+    /// Request formatting for the whole document.
+    pub fn format_document(&self, workspace_root: PathBuf, file_path: PathBuf) {
+        let _ = self.request_tx.send(LspRequest::FormatDocument {
+            workspace_root,
+            file_path,
+        });
+    }
+
+    /// Request formatting for a selected range.
+    pub fn format_range(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        start_line: u32,
+        start_char: u32,
+        end_line: u32,
+        end_char: u32,
+    ) {
+        let _ = self.request_tx.send(LspRequest::FormatRange {
+            workspace_root,
+            file_path,
+            start_line,
+            start_char,
+            end_line,
+            end_char,
         });
     }
 

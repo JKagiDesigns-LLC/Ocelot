@@ -327,6 +327,37 @@ impl OcelotApp {
         }
     }
 
+    fn format_document_or_selection(&mut self, selection_only: bool) {
+        let Some(root) = self.workspace_root.clone() else {
+            return;
+        };
+        let Some(path) = self.file_path.clone() else {
+            return;
+        };
+        if selection_only {
+            let cursors = self.cursors.clone();
+            let all = cursors.cursors();
+            let Some(first) = all.first() else {
+                return;
+            };
+            let Some(last) = all.last() else {
+                return;
+            };
+            let start = first.selection_range().start;
+            let end = last.selection_range().end;
+            self.lsp_worker.format_range(
+                root,
+                path,
+                start.line as u32,
+                start.column as u32,
+                end.line as u32,
+                end.column as u32,
+            );
+        } else {
+            self.lsp_worker.format_document(root, path);
+        }
+    }
+
     fn apply_code_action(&mut self, action: &serde_json::Value) {
         if let Some(edit) = action.get("edit") {
             self.apply_workspace_edit(edit);
@@ -516,6 +547,25 @@ impl OcelotApp {
                     }
                     (None, Some(err)) => {
                         self.status = format!("LSP documentSymbol error: {err}");
+                    }
+                    _ => {}
+                }
+            } else if result.method == "textDocument/formatting"
+                || result.method == "textDocument/rangeFormatting"
+            {
+                match (&result.data, &result.error) {
+                    (Some(data), None) => {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            if let Some(edits) = value.as_array() {
+                                if let Some(path) = self.file_path.clone() {
+                                    self.apply_edits_to_path(&path, edits);
+                                    self.status = "Formatted".to_string();
+                                }
+                            }
+                        }
+                    }
+                    (None, Some(err)) => {
+                        self.status = format!("LSP formatting error: {err}");
                     }
                     _ => {}
                 }
@@ -1231,6 +1281,12 @@ impl OcelotApp {
                     }
                     "editor.action.showCodeActions" => {
                         self.trigger_lsp_at_cursor("textDocument/codeAction");
+                    }
+                    "editor.action.formatDocument" => {
+                        self.format_document_or_selection(false);
+                    }
+                    "editor.action.formatSelection" => {
+                        self.format_document_or_selection(true);
                     }
                     "workbench.action.splitEditor" => {
                         self.split_active_pane();
