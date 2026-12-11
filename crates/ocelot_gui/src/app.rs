@@ -803,18 +803,14 @@ impl OcelotApp {
         });
 
         egui::TopBottomPanel::bottom("status_bar").show_inside(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(&self.status);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(format!(
-                        "{} lines | {} | {:?}",
-                        self.buffer.len_lines(),
-                        self.settings.theme,
-                        self.input_mode
-                    ));
-                });
-            });
+            self.render_status_bar(ui);
         });
+
+        egui::SidePanel::left("activity_bar")
+            .resizable(false)
+            .show_inside(ui, |ui| {
+                self.render_activity_bar(ui);
+            });
 
         if show_ai_panel {
             egui::SidePanel::right("ai_panel").show_inside(ui, |ui| {
@@ -1318,6 +1314,23 @@ impl OcelotApp {
                         self.show_global_search = true;
                     }
                     "workbench.action.quit" => {}
+                    "workbench.view.explorer" => {
+                        // Explorer is always shown as the left side panel.
+                    }
+                    "workbench.view.search" => {
+                        self.show_global_search = !self.show_global_search;
+                    }
+                    "workbench.view.scm" => {
+                        self.show_scm = !self.show_scm;
+                        if self.show_scm {
+                            if let Some(root) = self.workspace_root.as_ref() {
+                                self.scm_panel = Some(ScmPanel::new(&root.display().to_string()));
+                            }
+                        }
+                    }
+                    "workbench.view.debug" => {
+                        self.show_debug = !self.show_debug;
+                    }
                     "ocelot.action.toggleScm" => {
                         self.show_scm = !self.show_scm;
                         if self.show_scm {
@@ -2393,6 +2406,55 @@ impl OcelotApp {
 
     fn editor_text_edit_id() -> egui::Id {
         egui::Id::new("editor_text_edit")
+    }
+
+    fn render_status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(&self.status);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let branch = self
+                    .scm_panel
+                    .as_ref()
+                    .map(|s| s.current_branch.as_str())
+                    .unwrap_or("no repo");
+                let lang = self
+                    .file_path
+                    .as_ref()
+                    .and_then(|p| p.extension())
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("txt");
+                ui.label(format!(
+                    "{} | {} | {} lines | {} | {:?}",
+                    branch,
+                    lang,
+                    self.buffer.len_lines(),
+                    self.settings.theme,
+                    self.input_mode
+                ));
+            });
+        });
+    }
+
+    fn render_activity_bar(&mut self, ui: &mut egui::Ui) {
+        let show_explorer = true;
+        let buttons = [
+            ("Explorer", "workbench.view.explorer", show_explorer),
+            ("Search", "workbench.view.search", self.show_global_search),
+            ("SCM", "workbench.view.scm", self.show_scm),
+            ("Debug", "workbench.view.debug", self.show_debug),
+            (
+                "Extensions",
+                "workbench.view.extensions",
+                self.show_extensions,
+            ),
+        ];
+        ui.vertical(|ui| {
+            for (label, cmd, active) in buttons {
+                if ui.selectable_label(active, label).clicked() {
+                    self.apply_action(Action::Command(cmd.to_string()));
+                }
+            }
+        });
     }
 
     fn render_breadcrumbs(&mut self, ui: &mut egui::Ui) {

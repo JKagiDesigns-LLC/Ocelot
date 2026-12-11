@@ -257,8 +257,8 @@ Done earlier today:
 - [x] 5. Implement code actions and quick fixes
 - [x] 6. Implement document and selection formatting
 - [x] 7. Add parameter hints and signature help
-- [~] 8. Add minimap, sticky scroll, and breadcrumbs
-- [ ] 9. Add activity bar and status bar extensions
+- [x] 8. Add minimap, sticky scroll, and breadcrumbs
+- [~] 9. Add activity bar and status bar extensions
 - [ ] 10. Add palette recents, keybindings editor, notifications, and output console
 - [x] 11. Publish real release artifacts with site-matching filenames
 - [x] 12. Finish public website and fix broken Download links
