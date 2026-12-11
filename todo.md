@@ -126,8 +126,17 @@ Done earlier today:
 
 ## Ocelot VS Code parity: finishing touches (F5, status bar, completion insert)
 
-- [ ] Bind F5 to workbench.action.debug.start
-- [ ] Add status bar line/column display
-- [ ] Implement completion item insertion into active buffer
+- [x] Bind F5 to workbench.action.debug.start
+- [x] Add status bar line/column display
+- [x] Implement completion item insertion into active buffer
 - [ ] Add tests where pure
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: multi-cursor editing
+
+- [x] Design Cursor data structure (position + selection)
+- [x] Add multi-cursor buffer edit API in ocelot_core
+- [x] Implement add-cursor-up/down and column selection commands + keybindings
+- [x] Implement edit-at-all-cursors (insert/delete/type)
+- [x] Add tests for multi-cursor operations
 - [ ] Run pre-commit gate and commit/push

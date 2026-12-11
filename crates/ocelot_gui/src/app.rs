@@ -3,8 +3,9 @@
 use eframe::egui;
 use ocelot_ai::{AiProviderKind, AiRouter, CompletionRequest};
 use ocelot_core::{
-    highlight_text_for_path, theme::Color, Action, Buffer, EditorSettings, InputMode, KeyChord,
-    KeyCode, Keymap, Range, TextEdit, ThemeRegistry, VimKeymap, VscodeKeymap,
+    cursor::CursorSet, highlight_text_for_path, theme::Color, Action, Buffer, EditorSettings,
+    InputMode, KeyChord, KeyCode, Keymap, Position, Range, TextEdit, ThemeRegistry, VimKeymap,
+    VscodeKeymap,
 };
 use ocelot_extension_host::Registry;
 
@@ -71,7 +72,7 @@ pub struct OcelotApp {
     debug_status: String,
     hover_text: Option<String>,
     completion_items: Vec<CompletionItem>,
-    cursor_position: Option<(usize, usize)>, // (byte_offset, char_index)
+    cursors: CursorSet,
 }
 
 /// Direction for split editor panes.
@@ -204,7 +205,7 @@ impl OcelotApp {
             debug_status: "No active debug session".to_string(),
             hover_text: None,
             completion_items: Vec::new(),
-            cursor_position: None,
+            cursors: CursorSet::single(Position { line: 0, column: 0 }),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -226,10 +227,10 @@ impl OcelotApp {
         let Some(path) = self.file_path.clone() else {
             return;
         };
-        let Some((byte_offset, _)) = self.cursor_position else {
+        let Some(cursor) = self.cursors.cursors().first().copied() else {
             return;
         };
-        let pos = self.buffer.position_of_utf16_offset(byte_offset);
+        let pos = cursor.pos;
         match request_method {
             "textDocument/hover" => {
                 self.lsp_worker
@@ -244,15 +245,11 @@ impl OcelotApp {
     }
 
     fn insert_completion_at_cursor(&mut self, text: &str) {
-        let Some((byte_offset, _)) = self.cursor_position else {
+        let Some(cursor) = self.cursors.cursors().first().copied() else {
             return;
         };
-        let pos = self.buffer.position_of_utf16_offset(byte_offset);
         let edit = ocelot_core::TextEdit {
-            range: ocelot_core::Range {
-                start: pos,
-                end: pos,
-            },
+            range: ocelot_core::Range::empty(cursor.pos),
             new_text: text.to_string(),
         };
         self.buffer.apply_edit(&edit);
@@ -622,10 +619,11 @@ impl OcelotApp {
                     .layouter(&mut layouter)
                     .show(ui);
                 if pane_index == self.active_pane {
-                    self.cursor_position = output.cursor_range.map(|r| {
-                        let byte = r.primary.ccursor.index;
-                        (byte, byte)
-                    });
+                    if let Some(range) = output.cursor_range {
+                        let byte = range.primary.ccursor.index;
+                        let pos = self.buffer.position_of_utf16_offset(byte);
+                        self.cursors = CursorSet::single(pos);
+                    }
                 }
                 if text.len() != prev_len || output.response.changed() {
                     let new_buffer = Buffer::new(text);
@@ -1672,11 +1670,10 @@ impl OcelotApp {
                     ui.separator();
                     ui.horizontal(|ui| {
                         let (line, col) = self
-                            .cursor_position
-                            .map(|(byte, _)| {
-                                let pos = self.buffer.position_of_utf16_offset(byte);
-                                (pos.line as u32 + 1, pos.column as u32 + 1)
-                            })
+                            .cursors
+                            .cursors()
+                            .first()
+                            .map(|c| (c.pos.line as u32 + 1, c.pos.column as u32 + 1))
                             .unwrap_or((0, 0));
                         ui.label(format!("Ln {}, Col {}", line, col));
                     });
