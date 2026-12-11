@@ -54,4 +54,13 @@ Done earlier today:
 - [x] Implement global search panel (workspace search by filename + content)
 - [x] Add core support where needed (open buffers list, workspace search)
 - [x] Add tests for new pure logic
+- [x] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: terminal + settings + extensions UI
+
+- [x] Implement integrated terminal panel (pseudo-terminal + shell spawning)
+- [x] Implement settings UI panel with searchable key/value editor
+- [x] Implement extensions panel listing installed + available extensions
+- [x] Add keybindings/commands for terminal, settings, extensions panels
+- [x] Add tests for pure logic where possible
 - [ ] Run pre-commit gate and commit/push

@@ -54,6 +54,7 @@ pub struct EditorSettings {
     pub font_size: f32,
     pub line_numbers: bool,
     pub word_wrap: bool,
+    pub tab_size: usize,
     pub theme: String,
     pub keymap: String,
     #[serde(default)]
@@ -75,6 +76,7 @@ impl Default for EditorSettings {
             font_size: 14.0,
             line_numbers: true,
             word_wrap: false,
+            tab_size: 4,
             theme: "dark".to_string(),
             keymap: "vscode".to_string(),
             keybindings: Vec::new(),
@@ -127,6 +129,7 @@ mod tests {
         let text = toml::to_string(&settings).unwrap();
         let parsed: EditorSettings = toml::from_str(&text).unwrap();
         assert_eq!(parsed.font_size, settings.font_size);
+        assert_eq!(parsed.tab_size, settings.tab_size);
         assert_eq!(parsed.theme, settings.theme);
         assert_eq!(parsed.keymap, settings.keymap);
     }

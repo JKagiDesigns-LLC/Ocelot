@@ -58,4 +58,9 @@ impl ExtensionHost {
     pub fn is_active(&self, id: &str) -> bool {
         self.active_extensions.contains_key(id)
     }
+
+    /// Return IDs of currently active extensions.
+    pub fn active_extension_ids(&self) -> Vec<String> {
+        self.active_extensions.keys().cloned().collect()
+    }
 }

@@ -47,6 +47,17 @@ pub struct OcelotApp {
     show_global_search: bool,
     global_search_query: String,
     global_search_results: Vec<(std::path::PathBuf, usize, String)>,
+    // Terminal panel fields
+    show_terminal: bool,
+    terminal_output: Vec<String>,
+    terminal_input: String,
+    // Settings panel fields
+    show_settings: bool,
+    settings_search: String,
+    settings_dirty: bool,
+    // Extensions panel fields
+    show_extensions: bool,
+    extension_query: String,
 }
 
 impl Default for OcelotApp {
@@ -93,6 +104,17 @@ impl OcelotApp {
             show_global_search: false,
             global_search_query: String::new(),
             global_search_results: Vec::new(),
+            // Terminal panel fields
+            show_terminal: false,
+            terminal_output: Vec::new(),
+            terminal_input: String::new(),
+            // Settings panel fields
+            show_settings: false,
+            settings_search: String::new(),
+            settings_dirty: false,
+            // Extensions panel fields
+            show_extensions: false,
+            extension_query: String::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -383,6 +405,19 @@ impl OcelotApp {
             });
         });
 
+        // Render panels
+        if self.show_terminal {
+            self.render_terminal(ui);
+        }
+
+        if self.show_settings {
+            self.render_settings(ui);
+        }
+
+        if self.show_extensions {
+            self.render_extensions(ui);
+        }
+
         if self.show_command_palette {
             self.render_command_palette(ui);
         }
@@ -598,6 +633,15 @@ impl OcelotApp {
                         }
                     }
                     "ocelot.action.toggleAi" => {}
+                    "workbench.action.terminal.toggleTerminal" => {
+                        self.show_terminal = !self.show_terminal;
+                    }
+                    "workbench.action.openSettings" => {
+                        self.show_settings = true;
+                    }
+                    "workbench.view.extensions" => {
+                        self.show_extensions = true;
+                    }
                     _ => {}
                 }
             }
@@ -639,6 +683,12 @@ impl OcelotApp {
             ("Toggle Find/Replace", "workbench.action.find"),
             ("Toggle Global Search", "workbench.action.globalSearch"),
             ("Toggle Command Palette", "workbench.action.showCommands"),
+            (
+                "Toggle Terminal",
+                "workbench.action.terminal.toggleTerminal",
+            ),
+            ("Open Settings", "workbench.action.openSettings"),
+            ("Show Extensions", "workbench.view.extensions"),
         ];
         let available: Vec<&(&str, &str)> = commands
             .iter()
@@ -724,7 +774,42 @@ impl OcelotApp {
     fn apply_keymap(&mut self) {
         match self.settings.keymap.as_str() {
             "vim" => self.keymap.load(VimKeymap::new().bindings),
-            _ => self.keymap.load(VscodeKeymap::new().bindings),
+            _ => {
+                let mut bindings = VscodeKeymap::new().bindings;
+                // Add our new keybindings
+                bindings.push(ocelot_core::keymap::KeyBinding {
+                    keys: vec![ocelot_core::keymap::KeyChord::plain('`')],
+                    when: None,
+                    context: None,
+                    action: ocelot_core::keymap::Action::Command(
+                        "workbench.action.terminal.toggleTerminal".to_string(),
+                    ),
+                });
+                bindings.push(ocelot_core::keymap::KeyBinding {
+                    keys: vec![ocelot_core::keymap::KeyChord::with_modifier(
+                        ocelot_core::keymap::KeyCode::Ctrl,
+                        ',',
+                    )],
+                    when: None,
+                    context: None,
+                    action: ocelot_core::keymap::Action::Command(
+                        "workbench.action.openSettings".to_string(),
+                    ),
+                });
+                bindings.push(ocelot_core::keymap::KeyBinding {
+                    keys: vec![ocelot_core::keymap::KeyChord::two_modifiers(
+                        ocelot_core::keymap::KeyCode::Ctrl,
+                        ocelot_core::keymap::KeyCode::Shift,
+                        'x',
+                    )],
+                    when: None,
+                    context: None,
+                    action: ocelot_core::keymap::Action::Command(
+                        "workbench.view.extensions".to_string(),
+                    ),
+                });
+                self.keymap.load(bindings);
+            }
         }
     }
 
@@ -742,6 +827,269 @@ impl OcelotApp {
 
     fn to_egui_color(c: Color) -> egui::Color32 {
         egui::Color32::from_rgb(c.r, c.g, c.b)
+    }
+
+    /// Renders the integrated terminal panel at the bottom.
+    fn render_terminal(&mut self, ui: &mut egui::Ui) {
+        egui::TopBottomPanel::bottom("terminal_panel")
+            .resizable(true)
+            .default_height(200.0)
+            .show_inside(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading("Terminal");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Clear").clicked() {
+                                self.terminal_output.clear();
+                            }
+                        });
+                    });
+                    ui.separator();
+
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, true])
+                        .stick_to_bottom(true)
+                        .max_height(ui.available_height() - 40.0)
+                        .show(ui, |ui| {
+                            for line in &self.terminal_output {
+                                ui.monospace(line);
+                            }
+                        });
+
+                    ui.horizontal(|ui| {
+                        let cwd = std::env::current_dir()
+                            .ok()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "?".to_string());
+                        ui.label(format!("{}$", cwd));
+                        let response = ui.text_edit_singleline(&mut self.terminal_input);
+                        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            self.execute_terminal_command();
+                        }
+                        if ui.button("Run").clicked() {
+                            self.execute_terminal_command();
+                        }
+                    });
+                });
+            });
+    }
+
+    /// Execute a terminal command by spawning a shell and capture output.
+    fn execute_terminal_command(&mut self) {
+        if self.terminal_input.is_empty() {
+            return;
+        }
+        let command = self.terminal_input.clone();
+        self.terminal_input.clear();
+        self.terminal_output.push(format!("$ {}", command));
+
+        let shell = if cfg!(target_os = "windows") {
+            "cmd"
+        } else {
+            "sh"
+        };
+        let arg = if cfg!(target_os = "windows") {
+            "/C"
+        } else {
+            "-c"
+        };
+        match std::process::Command::new(shell)
+            .arg(arg)
+            .arg(&command)
+            .current_dir(
+                self.workspace_root
+                    .as_deref()
+                    .unwrap_or_else(|| std::path::Path::new(".")),
+            )
+            .output()
+        {
+            Ok(output) => {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                for line in stdout.lines() {
+                    self.terminal_output.push(line.to_string());
+                }
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                for line in stderr.lines() {
+                    self.terminal_output.push(format!("stderr: {}", line));
+                }
+                if !output.status.success() {
+                    self.terminal_output.push(format!(
+                        "exit code: {}",
+                        output
+                            .status
+                            .code()
+                            .map_or("?".to_string(), |c| c.to_string())
+                    ));
+                }
+            }
+            Err(e) => self
+                .terminal_output
+                .push(format!("failed to run command: {e}")),
+        }
+    }
+
+    /// Renders the settings panel on the right side.
+    fn render_settings(&mut self, ui: &mut egui::Ui) {
+        egui::SidePanel::right("settings_panel")
+            .resizable(true)
+            .default_width(320.0)
+            .show_inside(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.heading("Settings");
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Search:");
+                        ui.text_edit_singleline(&mut self.settings_search);
+                    });
+                    ui.separator();
+
+                    let font_size = self.settings.font_size.to_string();
+                    let tab_size = self.settings.tab_size.to_string();
+                    let mut line_numbers = self.settings.line_numbers;
+                    let mut word_wrap = self.settings.word_wrap;
+                    let mut dirty = false;
+
+                    egui::Grid::new("settings_grid")
+                        .num_columns(2)
+                        .spacing([40.0, 4.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            let rows: [(&str, &str, String); 7] = [
+                                ("Theme", "theme", self.settings.theme.clone()),
+                                ("Keymap", "keymap", self.settings.keymap.clone()),
+                                ("Font Size", "font_size", font_size.clone()),
+                                ("Tab Size", "tab_size", tab_size.clone()),
+                                (
+                                    "AI Provider",
+                                    "ai_provider",
+                                    self.settings.ai_provider.clone(),
+                                ),
+                                ("AI Model", "ai_model", self.settings.ai_model.clone()),
+                                (
+                                    "AI Endpoint",
+                                    "ai_endpoint",
+                                    self.settings.ai_endpoint.clone(),
+                                ),
+                            ];
+                            for (label, _id, value) in &rows {
+                                if !self.settings_search.is_empty()
+                                    && !label
+                                        .to_lowercase()
+                                        .contains(&self.settings_search.to_lowercase())
+                                {
+                                    continue;
+                                }
+                                ui.label(*label);
+                                let mut edit = value.clone();
+                                if ui.text_edit_singleline(&mut edit).changed() {
+                                    dirty = true;
+                                    match *label {
+                                        "Theme" => self.settings.theme = edit,
+                                        "Keymap" => self.settings.keymap = edit,
+                                        "Font Size" => {
+                                            if let Ok(v) = edit.parse::<f32>() {
+                                                self.settings.font_size = v;
+                                            }
+                                        }
+                                        "Tab Size" => {
+                                            if let Ok(v) = edit.parse::<usize>() {
+                                                self.settings.tab_size = v;
+                                            }
+                                        }
+                                        "AI Provider" => self.settings.ai_provider = edit,
+                                        "AI Model" => self.settings.ai_model = edit,
+                                        "AI Endpoint" => self.settings.ai_endpoint = edit,
+                                        _ => {}
+                                    }
+                                }
+                                ui.end_row();
+                            }
+
+                            ui.label("Line Numbers");
+                            if ui.checkbox(&mut line_numbers, "").changed() {
+                                self.settings.line_numbers = line_numbers;
+                                dirty = true;
+                            }
+                            ui.end_row();
+
+                            ui.label("Word Wrap");
+                            if ui.checkbox(&mut word_wrap, "").changed() {
+                                self.settings.word_wrap = word_wrap;
+                                dirty = true;
+                            }
+                            ui.end_row();
+                        });
+
+                    if dirty {
+                        self.settings_dirty = true;
+                    }
+
+                    if ui.button("Save Settings").clicked() {
+                        if let Some(path) = EditorSettings::user_file() {
+                            match self.settings.save(&path) {
+                                Ok(()) => {
+                                    self.status = format!("Saved settings to {}", path.display());
+                                    self.settings_dirty = false;
+                                }
+                                Err(e) => self.status = format!("Failed to save settings: {e}"),
+                            }
+                        }
+                    }
+                });
+            });
+    }
+
+    /// Renders the extensions panel on the right side.
+    fn render_extensions(&mut self, ui: &mut egui::Ui) {
+        egui::SidePanel::right("extensions_panel")
+            .resizable(true)
+            .default_width(320.0)
+            .show_inside(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.heading("Extensions");
+                    ui.separator();
+
+                    ui.horizontal(|ui| {
+                        ui.label("Marketplace:");
+                        let response = ui.text_edit_singleline(&mut self.extension_query);
+                        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            self.status =
+                                format!("Search marketplace for: {}", self.extension_query);
+                        }
+                    });
+                    ui.separator();
+
+                    ui.heading("Installed");
+                    let active: Vec<String> = self.extension_host.active_extension_ids();
+                    if active.is_empty() {
+                        ui.label("No extensions currently running.");
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .max_height(ui.available_height() - 100.0)
+                            .show(ui, |ui| {
+                                for id in active {
+                                    ui.horizontal(|ui| {
+                                        ui.label(&id);
+                                        if ui.small_button("Stop").clicked() {
+                                            let _ = self.extension_host.stop_extension(&id);
+                                            self.status = format!("Stopped extension: {}", id);
+                                        }
+                                    });
+                                }
+                            });
+                    }
+
+                    ui.separator();
+                    ui.heading("Dev: Spawn Extension");
+                    ui.horizontal(|ui| {
+                        ui.label("Path:");
+                        ui.text_edit_singleline(&mut self.terminal_input);
+                        if ui.button("Run").clicked() {
+                            self.status = "Use terminal to spawn extension binary".to_string();
+                        }
+                    });
+                });
+            });
     }
 }
 
