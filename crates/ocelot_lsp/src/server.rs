@@ -219,6 +219,30 @@ impl ServerManager {
         })?;
         Ok(())
     }
+
+    /// Send a JSON-RPC request through the session for  and
+    ///  and return the result.
+    pub async fn request(
+        &self,
+        workspace_root: &Path,
+        file_path: &Path,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, ServerManagerError> {
+        let extension = ServerRegistry::extension_of(file_path)
+            .ok_or_else(|| ServerManagerError::NoServerForExtension(String::new()))?;
+        let key = (workspace_root.to_path_buf(), extension);
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&key)
+            .ok_or_else(|| ServerManagerError::NotRunning(key.0.clone()))?;
+        session.client.request(method, params).await.map_err(|e| {
+            ServerManagerError::InitializeFailed(
+                #[allow(deprecated)]
+                e,
+            )
+        })
+    }
 }
 
 /// RAII handle that keeps the session alive while held.

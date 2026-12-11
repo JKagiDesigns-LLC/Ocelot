@@ -99,7 +99,7 @@ Done earlier today:
 ## Ocelot VS Code parity: LSP hover/completion rendering + split panes
 
 - [x] Add LSP request/response support for hover and completion
-- [ ] Render hover tooltip and completion popup in editor
+- [x] Render hover tooltip and completion popup in editor
 - [ ] Implement actual vertical split editor layout
 - [ ] Add tests for pure helpers
 - [ ] Run pre-commit gate and commit/push

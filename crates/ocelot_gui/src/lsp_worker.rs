@@ -15,6 +15,7 @@ use ocelot_lsp::ServerManager;
 pub struct LspResult {
     pub method: String,
     pub error: Option<String>,
+    pub data: Option<String>,
 }
 
 /// Background worker that owns a Tokio runtime for LSP clients.
@@ -36,6 +37,18 @@ enum LspRequest {
         workspace_root: PathBuf,
         file_path: PathBuf,
         text: String,
+    },
+    Hover {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    Complete {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
     },
 }
 
@@ -71,7 +84,8 @@ impl LspWorker {
                                 });
                                 let res = manager
                                     .notify(&workspace_root, &file_path, &method, params)
-                                    .await;
+                                    .await
+                                    .map(|()| serde_json::Value::Null);
                                 (method, res)
                             }
                             LspRequest::DidChange {
@@ -89,12 +103,48 @@ impl LspWorker {
                                 });
                                 let res = manager
                                     .notify(&workspace_root, &file_path, &method, params)
+                                    .await
+                                    .map(|()| serde_json::Value::Null);
+                                (method, res)
+                            }
+                            LspRequest::Hover {
+                                workspace_root,
+                                file_path,
+                                line,
+                                character,
+                            } => {
+                                let method = "textDocument/hover".to_string();
+                                let params = serde_json::json!({
+                                    "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                    "position": { "line": line, "character": character }
+                                });
+                                let res = manager
+                                    .request(&workspace_root, &file_path, &method, params)
+                                    .await;
+                                (method, res)
+                            }
+                            LspRequest::Complete {
+                                workspace_root,
+                                file_path,
+                                line,
+                                character,
+                            } => {
+                                let method = "textDocument/completion".to_string();
+                                let params = serde_json::json!({
+                                    "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                    "position": { "line": line, "character": character }
+                                });
+                                let res = manager
+                                    .request(&workspace_root, &file_path, &method, params)
                                     .await;
                                 (method, res)
                             }
                         };
-                        let error = result.err().map(|e| e.to_string());
-                        let _ = response_tx.send(LspResult { method, error });
+                        let (error, data) = match result {
+                            Ok(value) => (None, Some(value.to_string())),
+                            Err(e) => (Some(e.to_string()), None),
+                        };
+                        let _ = response_tx.send(LspResult { method, error, data });
                     });
                 }
             });
@@ -128,6 +178,26 @@ impl LspWorker {
             workspace_root,
             file_path,
             text,
+        });
+    }
+
+    /// Request hover information for a position in a file.
+    pub fn hover(&self, workspace_root: PathBuf, file_path: PathBuf, line: u32, character: u32) {
+        let _ = self.request_tx.send(LspRequest::Hover {
+            workspace_root,
+            file_path,
+            line,
+            character,
+        });
+    }
+
+    /// Request completion items for a position in a file.
+    pub fn complete(&self, workspace_root: PathBuf, file_path: PathBuf, line: u32, character: u32) {
+        let _ = self.request_tx.send(LspRequest::Complete {
+            workspace_root,
+            file_path,
+            line,
+            character,
         });
     }
 
