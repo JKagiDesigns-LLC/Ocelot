@@ -178,3 +178,12 @@ Done earlier today:
 - [ ] Workspace settings layers (user/workspace/folder)
 - [ ] Remote file system / SFTP opening
 - [ ] Run pre-commit gate and commit/push each feature
+
+## Ocelot VS Code parity: git history/blame view
+
+- [ ] Add git log parser in scm_panel for current file and repo
+- [ ] Add blame line parser mapping commits to lines
+- [ ] Render history panel in SCM with clickable commits
+- [ ] Render blame gutter (optional / minimal toggle)
+- [ ] Add tests for parsers
+- [ ] Run pre-commit gate and commit/push

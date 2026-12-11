@@ -22,6 +22,23 @@ pub struct CommandResult {
     pub message: String,
 }
 
+/// A single commit entry for the history view.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommitEntry {
+    pub sha: String,
+    pub subject: String,
+    pub author: String,
+    pub date: String,
+}
+
+/// A blame annotation for one line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlameLine {
+    pub sha: String,
+    pub author: String,
+    pub line_number: usize,
+}
+
 /// Represents the state of the SCM panel.
 #[derive(Debug)]
 pub struct ScmPanel {
@@ -35,6 +52,10 @@ pub struct ScmPanel {
     pub last_result: Option<CommandResult>,
     pub branches: Vec<String>,
     pub new_branch_name: String,
+    pub history: Vec<CommitEntry>,
+    pub blame: Vec<BlameLine>,
+    pub show_history: bool,
+    pub selected_commit: Option<String>,
 }
 
 impl ScmPanel {
@@ -57,6 +78,10 @@ impl ScmPanel {
                 last_result: None,
                 branches: Vec::new(),
                 new_branch_name: String::new(),
+                history: Vec::new(),
+                blame: Vec::new(),
+                show_history: false,
+                selected_commit: None,
             }
         }
     }
@@ -111,6 +136,10 @@ impl ScmPanel {
             last_result: None,
             branches: Self::list_branches(project_root),
             new_branch_name: String::new(),
+            history: Vec::new(),
+            blame: Vec::new(),
+            show_history: false,
+            selected_commit: None,
         }
     }
 
@@ -127,6 +156,10 @@ impl ScmPanel {
             last_result: None,
             branches: Vec::new(),
             new_branch_name: String::new(),
+            history: Vec::new(),
+            blame: Vec::new(),
+            show_history: false,
+            selected_commit: None,
         }
     }
 
