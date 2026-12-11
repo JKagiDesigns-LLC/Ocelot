@@ -251,10 +251,34 @@ impl Client {
             .send(req)
             .map_err(|_| ClientError::Shutdown("request channel closed"))
     }
+
+    /// Send a request and return the raw JSON result (or error) asynchronously.
+    pub async fn request(
+        &mut self,
+        method: impl Into<String>,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, ClientError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let req = Request::with_id(id, method, params);
+        self.request_tx
+            .send(req)
+            .map_err(|_| ClientError::Shutdown("request channel closed"))?;
+
+        let resp = tokio::time::timeout(REQUEST_TIMEOUT, self.response_rx.recv())
+            .await
+            .map_err(|_| ClientError::Timeout("request"))?
+            .ok_or(ClientError::Shutdown("response channel closed"))?;
+
+        if let Some(err) = resp.error {
+            return Err(ClientError::Server(err.message));
+        }
+        resp.result.ok_or(ClientError::MissingResult("request"))
+    }
 }
 
 const INIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[cfg(test)]
 mod tests {
@@ -265,6 +289,19 @@ mod tests {
         let params = InitializeParams::default();
         let v = serde_json::to_value(params).unwrap();
         assert!(v["processId"].is_null());
+    }
+
+    #[test]
+    fn request_builds_valid_message() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // We can't spawn a real server, but we can verify the request body shape.
+        rt.block_on(async {
+            // next_id starts at 1, request increments to 2 if a client existed, but no client here.
+            let params = serde_json::json!({"textDocument": {"uri": "file:///tmp/test.rs"}, "position": {"line": 0, "character": 0}});
+            let req = Request::with_id(1, "textDocument/hover", params.clone());
+            assert_eq!(req.method, "textDocument/hover");
+            assert_eq!(req.params, Some(params));
+        });
     }
 
     #[test]
