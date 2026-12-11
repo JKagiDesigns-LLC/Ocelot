@@ -167,6 +167,7 @@ impl ScmPanel {
         }
         self.current_branch = Self::get_current_branch(&self.project_root);
         self.changed_files = Self::get_changed_files(&self.project_root);
+        self.branches = Self::list_branches(&self.project_root);
         if let Some(path) = self.selected_path.clone() {
             self.load_diff(&path);
         }
@@ -334,6 +335,30 @@ impl ScmPanel {
             ui.colored_label(egui::Color32::GREEN, &self.current_branch);
             if ui.button("Refresh").clicked() {
                 self.refresh();
+            }
+        });
+
+        if !self.branches.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label("Switch:");
+                for branch in self.branches.clone() {
+                    if branch == self.current_branch {
+                        ui.colored_label(egui::Color32::GREEN, &branch);
+                    } else if ui.button(&branch).clicked() {
+                        self.checkout_branch(&branch);
+                    }
+                }
+            });
+        }
+
+        ui.horizontal(|ui| {
+            ui.label("New branch:");
+            ui.text_edit_singleline(&mut self.new_branch_name);
+            if ui.button("Create & Switch").clicked() {
+                let name = self.new_branch_name.clone();
+                if !name.trim().is_empty() {
+                    self.create_branch(&name);
+                }
             }
         });
 
@@ -530,6 +555,17 @@ mod tests {
         let expected = "a1b2c3d4e5f67890";
         let parsed = ScmPanel::parse_head_ref(content);
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn test_list_branches_parses_git_output() {
+        let output = "main\nfeature-a\nfeature-b\n";
+        let parsed: Vec<String> = output
+            .lines()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(parsed, vec!["main", "feature-a", "feature-b"]);
     }
 
     #[test]

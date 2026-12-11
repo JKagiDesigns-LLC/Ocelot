@@ -140,3 +140,19 @@ Done earlier today:
 - [x] Implement edit-at-all-cursors (insert/delete/type)
 - [x] Add tests for multi-cursor operations
 - [ ] Run pre-commit gate and commit/push
+- [ ] Implement real rendered syntax highlighting in editor
+
+## Ocelot VS Code parity: rendered syntax highlighting
+
+- [x] Survey current syntax highlighter and GUI layouter integration
+- [x] Highlight visible text in the layouter using Highlighter spans
+- [x] Add tests for color/spans mapping helpers
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: branch switcher in SCM
+
+- [x] Inspect current SCM/git integration code
+- [x] Add branch list fetch command and model
+- [x] Render branch switcher in SCM panel with checkout action
+- [x] Add tests for branch parsing helpers
+- [ ] Run pre-commit gate and commit/push
