@@ -2,9 +2,11 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*.*.*"
-    workflow_dispatch:
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -45,8 +47,8 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           mkdir -p dist
-            cargo run --release --bin ocelot_packaging -- --target ${{ matrix.target }} --binary-dir target/${{ matrix.target }}/release --out-dir dist
-            cp dist/ocelot-*.deb dist/ocelot-linux-x64.deb || true
+          cargo run --release --bin ocelot_packaging -- --target ${{ matrix.target }} --binary-dir target/${{ matrix.target }}/release --out-dir dist
+          cp dist/ocelot-*.deb dist/ocelot-linux-x64.deb || true
       - name: Package (Unix)
         if: matrix.os == 'macos-latest'
         run: |
@@ -76,3 +78,14 @@ jobs:
           files: dist/${{ matrix.archive }}
           generate_release_notes: true
           fail_on_unmatched_files: true
+      - name: Upload to continuous (main) release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: continuous
+          name: Continuous build
+          body: Latest build from the main branch.
+          files: dist/${{ matrix.archive }}
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          make_latest: false
