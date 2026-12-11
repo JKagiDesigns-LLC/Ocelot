@@ -1395,6 +1395,30 @@ impl OcelotApp {
                     ui.separator();
 
                     ui.heading("Installed");
+                    if ui.button("Load local .ocx").clicked() {
+                        if let Some(path) = rfd::FileDialog::new().pick_file() {
+                            self.load_local_extension(&path);
+                        }
+                    }
+                    if !self.extension_host.active_extension_ids().is_empty() {
+                        egui::ScrollArea::vertical()
+                            .max_height(ui.available_height() - 120.0)
+                            .show(ui, |ui| {
+                                let active: Vec<String> =
+                                    self.extension_host.active_extension_ids();
+                                for id in active {
+                                    ui.horizontal(|ui| {
+                                        ui.label(&id);
+                                        if ui.small_button("Stop").clicked() {
+                                            let _ = self.extension_host.stop_extension(&id);
+                                            self.status = format!("Stopped extension: {}", id);
+                                        }
+                                    });
+                                }
+                            });
+                    } else {
+                        ui.label("No extensions currently running.");
+                    }
                     let active: Vec<String> = self.extension_host.active_extension_ids();
                     if active.is_empty() {
                         ui.label("No extensions currently running.");
@@ -1425,6 +1449,33 @@ impl OcelotApp {
                     });
                 });
             });
+    }
+
+    fn load_local_extension(&mut self, path: &std::path::Path) {
+        use ocelot_extension_host::read_manifest;
+        let file = match std::fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) => {
+                self.status = format!("Failed to open extension: {e}");
+                return;
+            }
+        };
+        match read_manifest(file) {
+            Ok(manifest) => {
+                let id = manifest.id.clone();
+                match self.extension_host.spawn_extension(
+                    id.clone(),
+                    path.to_string_lossy().to_string(),
+                    vec![],
+                ) {
+                    Ok(()) => {
+                        self.status = format!("Loaded extension: {} v{}", id, manifest.version);
+                    }
+                    Err(e) => self.status = format!("Failed to spawn extension: {e}"),
+                }
+            }
+            Err(e) => self.status = format!("Invalid .ocx manifest: {e}"),
+        }
     }
 
     fn search_marketplace(&mut self) {

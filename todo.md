@@ -116,7 +116,7 @@ Done earlier today:
 ## Ocelot VS Code parity: active pane switching + LSP completion list
 
 - [x] Add active pane switching commands and click-to-focus
-- [ ] Render LSP completion items as a selectable popup list
+- [x] Render LSP completion items as a selectable popup list
 - [ ] Add tests for completion item parsing
 - [ ] Run pre-commit gate and commit/push
 
