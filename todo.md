@@ -130,8 +130,8 @@ Done earlier today:
 
 ## Ocelot VS Code parity: auto-install downloaded extensions + debug stub
 
-- [ ] After Registry::download, read downloaded .ocx manifest and spawn extension automatically
-- [ ] Add install-and-run helper and update UI Install button to use it
+- [x] After Registry::download, read downloaded .ocx manifest and spawn extension automatically
+- [x] Add install-and-run helper and update UI Install button to use it
 - [ ] Add minimal debug adapter stub (start/stop/status) command palette entries
 - [ ] Add tests for install-and-run helper
 - [ ] Run pre-commit gate and commit/push
