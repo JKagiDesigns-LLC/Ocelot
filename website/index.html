@@ -10,26 +10,40 @@
     />
     <link rel="stylesheet" href="styles.css" />
     <link rel="canonical" href="https://ocelot-ide.com/" />
-    <meta property="og:title" content="Ocelot — A fast, native code editor written in Rust" />
-    <meta property="og:description" content="Ocelot is a VSCode-compatible code editor written in Rust: native speed, in-process LSP, sandboxed extensions, and an AI-agnostic assistant." />
+    <meta
+      property="og:title"
+      content="Ocelot — A fast, native code editor written in Rust"
+    />
+    <meta
+      property="og:description"
+      content="Ocelot is a VSCode-compatible code editor written in Rust: native speed, in-process LSP, sandboxed extensions, and an AI-agnostic assistant."
+    />
     <meta property="og:url" content="https://ocelot-ide.com/" />
     <meta property="og:image" content="https://ocelot-ide.com/logo.png" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Ocelot — A fast, native code editor written in Rust" />
-    <meta name="twitter:description" content="Ocelot is a VSCode-compatible code editor written in Rust: native speed, in-process LSP, sandboxed extensions, and an AI-agnostic assistant." />
+    <meta
+      name="twitter:title"
+      content="Ocelot — A fast, native code editor written in Rust"
+    />
+    <meta
+      name="twitter:description"
+      content="Ocelot is a VSCode-compatible code editor written in Rust: native speed, in-process LSP, sandboxed extensions, and an AI-agnostic assistant."
+    />
     <meta name="twitter:image" content="https://ocelot-ide.com/logo.png" />
-    <script type="application/ld+json">{
-      "@context": "https://schema.org",
-      "@type": "SoftwareApplication",
-      "name": "Ocelot",
-      "description": "A fast, native code editor written in Rust with in-process LSP, sandboxed extensions, and an AI-agnostic assistant.",
-      "url": "https://ocelot-ide.com/",
-      "applicationCategory": "DeveloperApplication",
-      "operatingSystem": "Linux, Windows, macOS",
-      "softwareVersion": "0.1.0",
-      "license": "https://polyformproject.org/licenses/noncommercial/1.0.0/"
-    }</script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Ocelot",
+        "description": "A fast, native code editor written in Rust with in-process LSP, sandboxed extensions, and an AI-agnostic assistant.",
+        "url": "https://ocelot-ide.com/",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, Windows, macOS",
+        "softwareVersion": "0.1.0",
+        "license": "https://polyformproject.org/licenses/noncommercial/1.0.0/"
+      }
+    </script>
 
     <script src="geo/i18n.js" defer></script>
   </head>
@@ -213,13 +227,18 @@
           Grab the latest preview build for your platform. All binaries are
           built and signed by the CI pipeline from the tagged release branch.
         </p>
+        <p class="release-version">
+          Current release:
+          <strong>v0.1.0</strong> — all artifacts below are attached to this
+          release.
+        </p>
         <div class="card-grid" id="download-grid">
           <div class="card">
             <h3>Linux x64</h3>
             <p class="card-meta">.tar.gz · glibc 2.31+</p>
             <a
               class="btn btn-primary"
-              href="https://gitlab.com/JKagiDesigns-LLC/ocelot/-/releases/permalink/latest/downloads/ocelot-linux-x64.tar.gz"
+              href="https://github.com/JKagiDesigns-LLC/ocelot/releases/latest/download/ocelot-linux-x64.tar.gz"
               >Download</a
             >
           </div>
@@ -228,7 +247,7 @@
             <p class="card-meta">.zip · Windows 10+</p>
             <a
               class="btn btn-primary"
-              href="https://gitlab.com/JKagiDesigns-LLC/ocelot/-/releases/permalink/latest/downloads/ocelot-windows-x64.zip"
+              href="https://github.com/JKagiDesigns-LLC/ocelot/releases/latest/download/ocelot-windows-x64.zip"
               >Download</a
             >
           </div>
@@ -237,7 +256,7 @@
             <p class="card-meta">.tar.gz · macOS 12+</p>
             <a
               class="btn btn-primary"
-              href="https://gitlab.com/JKagiDesigns-LLC/ocelot/-/releases/permalink/latest/downloads/ocelot-macos-arm64.tar.gz"
+              href="https://github.com/JKagiDesigns-LLC/ocelot/releases/latest/download/ocelot-macos-arm64.tar.gz"
               >Download</a
             >
           </div>
@@ -246,11 +265,19 @@
             <p class="card-meta">.tar.gz · macOS 11+</p>
             <a
               class="btn btn-primary"
-              href="https://gitlab.com/JKagiDesigns-LLC/ocelot/-/releases/permalink/latest/downloads/ocelot-macos-x64.tar.gz"
+              href="https://github.com/JKagiDesigns-LLC/ocelot/releases/latest/download/ocelot-macos-x64.tar.gz"
               >Download</a
             >
           </div>
         </div>
+        <p class="card-meta">
+          Source and release notes on
+          <a
+            href="https://github.com/JKagiDesigns-LLC/ocelot/releases"
+            rel="noopener"
+            >GitHub Releases</a
+          >.
+        </p>
         <div class="cta-row">
           <a class="btn btn-secondary" href="support.html">File a bug report</a>
         </div>

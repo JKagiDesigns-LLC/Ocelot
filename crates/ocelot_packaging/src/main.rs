@@ -70,6 +70,18 @@ fn binary_name(target: &str) -> &'static str {
     }
 }
 
+/// Public archive name, exactly as the website advertises it.
+fn archive_name(target: &str) -> &'static str {
+    match target {
+        "x86_64-unknown-linux-gnu" => "ocelot-linux-x64.tar.gz",
+        "aarch64-unknown-linux-gnu" => "ocelot-linux-arm64.tar.gz",
+        "x86_64-pc-windows-msvc" => "ocelot-windows-x64.zip",
+        "aarch64-apple-darwin" => "ocelot-macos-arm64.tar.gz",
+        "x86_64-apple-darwin" => "ocelot-macos-x64.tar.gz",
+        _ => "ocelot-unknown.tar.gz",
+    }
+}
+
 fn command_exists(cmd: &str) -> bool {
     std::process::Command::new("which")
         .arg(cmd)
@@ -130,9 +142,7 @@ fn package_linux(args: &Args) {
     }
 
     // Always build a portable tarball as well (works on any distro).
-    let tar = args
-        .out_dir
-        .join(format!("ocelot-{}-{}.tar.gz", args.version, arch));
+    let tar = args.out_dir.join(archive_name(&args.target));
     std::fs::write(
         deb_dir.join("install.sh"),
         include_str!("../assets/linux/install.sh"),
@@ -160,16 +170,22 @@ fn package_linux(args: &Args) {
     );
 }
 
-fn package_windows(_args: &Args) {
+fn package_windows(args: &Args) {
     // Placeholder: NSIS requires Windows tooling.  The CI job builds the
     // portable zip; a real installer would call makensis here.
-    println!("windows packaging stub: create NSIS installer on a Windows runner");
+    println!(
+        "windows packaging stub: would create {} on a Windows runner",
+        archive_name(&args.target)
+    );
 }
 
-fn package_macos(_args: &Args) {
+fn package_macos(args: &Args) {
     // Placeholder: macOS .app bundle + hdiutil require macOS.  The CI job
     // builds a tarball; a real .dmg would run on a macOS runner.
-    println!("macos packaging stub: create .app/.dmg on a macOS runner");
+    println!(
+        "macos packaging stub: would create {} on a macOS runner",
+        archive_name(&args.target)
+    );
 }
 
 fn run(program: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) {
@@ -183,3 +199,28 @@ fn run(program: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>
 }
 
 const ICON_SVG: &str = include_str!("../assets/logo.svg");
+
+#[cfg(test)]
+mod tests {
+    use super::archive_name;
+
+    #[test]
+    fn archive_names_match_website() {
+        assert_eq!(
+            archive_name("x86_64-unknown-linux-gnu"),
+            "ocelot-linux-x64.tar.gz"
+        );
+        assert_eq!(
+            archive_name("x86_64-pc-windows-msvc"),
+            "ocelot-windows-x64.zip"
+        );
+        assert_eq!(
+            archive_name("aarch64-apple-darwin"),
+            "ocelot-macos-arm64.tar.gz"
+        );
+        assert_eq!(
+            archive_name("x86_64-apple-darwin"),
+            "ocelot-macos-x64.tar.gz"
+        );
+    }
+}

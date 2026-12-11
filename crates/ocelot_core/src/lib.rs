@@ -10,7 +10,10 @@ pub mod syntax;
 pub mod theme;
 pub mod workspace;
 
-pub use buffer::{Buffer, Position, Range, TextEdit};
+pub use buffer::{
+    compile_search, match_index_at, next_match_index, prev_match_index, Buffer, Position, Range,
+    SearchOptions, TextEdit,
+};
 pub use keymap::{
     Action, InputMode, KeyBinding, KeyChord, KeyCode, Keymap, VimKeymap, VscodeKeymap,
 };

@@ -4,7 +4,10 @@ on:
   push:
     tags:
       - "v*.*.*"
-  workflow_dispatch:
+    workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -42,9 +45,8 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           mkdir -p dist
-          cargo run --release --bin ocelot_packaging -- --target ${{ matrix.target }} --binary-dir target/${{ matrix.target }}/release --out-dir dist
-          cp dist/ocelot-*.tar.gz dist/${{ matrix.archive }}
-          cp dist/ocelot-*.deb dist/ocelot-linux-x64.deb || true
+            cargo run --release --bin ocelot_packaging -- --target ${{ matrix.target }} --binary-dir target/${{ matrix.target }}/release --out-dir dist
+            cp dist/ocelot-*.deb dist/ocelot-linux-x64.deb || true
       - name: Package (Unix)
         if: matrix.os == 'macos-latest'
         run: |
@@ -62,8 +64,15 @@ jobs:
           Copy-Item -Recurse website dist/ocelot/
           Copy-Item LICENSE, CONTRIBUTING.md dist/ocelot/ -ErrorAction SilentlyContinue
           Compress-Archive -Path dist/ocelot -DestinationPath dist/${{ matrix.archive }}
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.archive }}
-          path: dist/${{ matrix.archive }}
+        - name: Upload artifact
+          uses: actions/upload-artifact@v4
+          with:
+            name: ${{ matrix.archive }}
+            path: dist/${{ matrix.archive }}
+        - name: Attach assets to the published release
+          if: startsWith(github.ref, 'refs/tags/')
+          uses: softprops/action-gh-release@v2
+          with:
+            files: dist/${{ matrix.archive }}
+            generate_release_notes: true
+            fail_on_unmatched_files: true

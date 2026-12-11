@@ -21,6 +21,8 @@ pub enum ServerManagerError {
     InitializeFailed(#[from] ClientError),
     #[error("server for {0:?} is not running")]
     NotRunning(PathBuf),
+    #[error("language server does not support {0}")]
+    UnsupportedMethod(String),
 }
 
 /// A command used to start a language server.
@@ -109,24 +111,12 @@ impl ServerManager {
         }
     }
 
-    /// Default registry with a few common language servers.
-    /// If the binaries aren't installed, start will fail gracefully.
+    /// Default registry with discovered servers.
     pub fn with_defaults() -> Self {
         let mut registry = ServerRegistry::new();
-        registry.register(
-            "rs",
-            ServerCommand::new("rust-analyzer", Vec::<&str>::new()),
-        );
-        registry.register(
-            "js",
-            ServerCommand::new("typescript-language-server", ["--stdio"]),
-        );
-        registry.register(
-            "ts",
-            ServerCommand::new("typescript-language-server", ["--stdio"]),
-        );
-        registry.register("py", ServerCommand::new("pylsp", Vec::<&str>::new()));
-        registry.register("go", ServerCommand::new("gopls", Vec::<&str>::new()));
+        for (ext, cmd) in crate::protocol::discover_system_servers() {
+            registry.register(ext, cmd);
+        }
         Self::new(registry)
     }
 
@@ -163,24 +153,42 @@ impl ServerManager {
 
         let mut cmd = tokio::process::Command::new(&command.program);
         cmd.args(&command.args);
+        // Drop must not leak a half-started server process.
+        cmd.kill_on_drop(true);
         let mut client = Client::spawn(cmd).await?;
 
         let mut params = InitializeParams::with_root(root_uri);
-        params.capabilities = serde_json::json!({
-            "textDocument": {
-                "synchronization": { "dynamicRegistration": false },
-                "completion": { "dynamicRegistration": false },
-                "hover": { "dynamicRegistration": false },
-                "diagnostic": { "dynamicRegistration": false },
-            },
-            "workspace": {
-                "workspaceFolders": true,
-            },
-        });
+        params.capabilities = crate::protocol::ClientCapabilities {
+            text_document: Some(crate::protocol::TextDocumentClientCapabilities {
+                synchronization: Some(crate::protocol::SynchronizationClientCapabilities {
+                    dynamic_registration: Some(false),
+                }),
+                completion: Some(crate::protocol::CompletionClientCapabilities {
+                    dynamic_registration: Some(true),
+                }),
+                hover: Some(crate::protocol::HoverClientCapabilities {
+                    dynamic_registration: Some(true),
+                }),
+                signature_help: Some(crate::protocol::SignatureHelpClientCapabilities {
+                    dynamic_registration: Some(true),
+                }),
+            }),
+            workspace: Some(crate::protocol::WorkspaceClientCapabilities {
+                workspace_folders: Some(true),
+            }),
+        };
 
         let _result = client.initialize(params).await?;
 
         let mut sessions = self.sessions.lock().await;
+        if sessions.contains_key(&key) {
+            // Another task started the same session first; drop ours (killed on
+            // drop) and hand back the existing one.
+            drop(client);
+            return Ok(ServerSessionGuard {
+                sessions: Arc::clone(&self.sessions),
+            });
+        }
         sessions.insert(
             key.clone(),
             ServerSession {
@@ -211,12 +219,10 @@ impl ServerManager {
         let session = sessions
             .get_mut(&key)
             .ok_or_else(|| ServerManagerError::NotRunning(key.0.clone()))?;
-        session.client.notify(method, params).map_err(|e| {
-            ServerManagerError::InitializeFailed(
-                #[allow(deprecated)]
-                e,
-            )
-        })?;
+        session
+            .client
+            .notify(method, params)
+            .map_err(ServerManagerError::InitializeFailed)?;
         Ok(())
     }
 
@@ -236,12 +242,34 @@ impl ServerManager {
         let session = sessions
             .get_mut(&key)
             .ok_or_else(|| ServerManagerError::NotRunning(key.0.clone()))?;
-        session.client.request(method, params).await.map_err(|e| {
-            ServerManagerError::InitializeFailed(
-                #[allow(deprecated)]
-                e,
-            )
-        })
+        session.client.sync_registrations();
+        if !session.client.supports(method, file_path) {
+            return Err(ServerManagerError::UnsupportedMethod(method.to_string()));
+        }
+        session
+            .client
+            .request(method, params)
+            .await
+            .map_err(ServerManagerError::InitializeFailed)
+    }
+
+    /// Whether the running session for `file_path` advertises or has dynamically
+    /// registered `method`. Errors when no session is running for the file.
+    pub async fn supports_method(
+        &self,
+        workspace_root: &Path,
+        file_path: &Path,
+        method: &str,
+    ) -> Result<bool, ServerManagerError> {
+        let extension = ServerRegistry::extension_of(file_path)
+            .ok_or_else(|| ServerManagerError::NoServerForExtension(String::new()))?;
+        let key = (workspace_root.to_path_buf(), extension);
+        let mut sessions = self.sessions.lock().await;
+        let session = sessions
+            .get_mut(&key)
+            .ok_or_else(|| ServerManagerError::NotRunning(key.0.clone()))?;
+        session.client.sync_registrations();
+        Ok(session.client.supports(method, file_path))
     }
 }
 
@@ -301,5 +329,15 @@ mod tests {
             .await
             .expect_err("txt has no server");
         assert!(matches!(err, ServerManagerError::NoServerForExtension(_)));
+    }
+
+    #[test]
+    fn test_discovery_logic() {
+        let mut registry = ServerRegistry::new();
+        for (ext, cmd) in crate::protocol::discover_system_servers() {
+            registry.register(ext, cmd);
+        }
+        // On this machine, rust-analyzer should be discovered.
+        assert!(registry.for_path(Path::new("test.rs")).is_some());
     }
 }

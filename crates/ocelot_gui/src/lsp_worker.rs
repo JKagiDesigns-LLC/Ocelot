@@ -50,6 +50,35 @@ enum LspRequest {
         line: u32,
         character: u32,
     },
+    Definition {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    References {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    DocumentSymbols {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+    },
+    CodeAction {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+        context: serde_json::Value,
+    },
+    CustomRequest {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        method: String,
+        params: serde_json::Value,
+    },
 }
 
 impl LspWorker {
@@ -139,6 +168,83 @@ impl LspWorker {
                                     .await;
                                 (method, res)
                             }
+                            LspRequest::Definition {
+                                workspace_root,
+                                file_path,
+                                line,
+                                character,
+                            } => {
+                                let method = "textDocument/definition".to_string();
+                                let params = serde_json::json!({
+                                    "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                    "position": { "line": line, "character": character }
+                                });
+                                let res = manager
+                                    .request(&workspace_root, &file_path, &method, params)
+                                    .await;
+                                (method, res)
+                            }
+                            LspRequest::References {
+                                workspace_root,
+                                file_path,
+                                line,
+                                character,
+                            } => {
+                                let method = "textDocument/references".to_string();
+                                let params = serde_json::json!({
+                                    "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                    "position": { "line": line, "character": character }
+                                });
+                                let res = manager
+                                    .request(&workspace_root, &file_path, &method, params)
+                                    .await;
+                                (method, res)
+                            }
+                            LspRequest::DocumentSymbols {
+                                workspace_root,
+                                file_path,
+                            } => {
+                                let method = "textDocument/documentSymbol".to_string();
+                                let params = serde_json::json!({
+                                    "textDocument": { "uri": format!("file://{}", file_path.display()) }
+                                });
+                                let res = manager
+                                    .request(&workspace_root, &file_path, &method, params)
+                                    .await;
+                                (method, res)
+                            }
+                            LspRequest::CodeAction {
+                                workspace_root,
+                                file_path,
+                                line,
+                                character,
+                                context,
+                            } => {
+                                let method = "textDocument/codeAction".to_string();
+                                let params = serde_json::json!({
+                                    "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                    "range": {
+                                        "start": { "line": line, "character": character },
+                                        "end": { "line": line, "character": character }
+                                    },
+                                    "context": context,
+                                });
+                                let res = manager
+                                    .request(&workspace_root, &file_path, &method, params)
+                                    .await;
+                                (method, res)
+                            }
+                            LspRequest::CustomRequest {
+                                workspace_root,
+                                file_path,
+                                method,
+                                params,
+                            } => {
+                                let res = manager
+                                    .request(&workspace_root, &file_path, &method, params)
+                                    .await;
+                                (method, res)
+                            }
                         };
                         let (error, data) = match result {
                             Ok(value) => (None, Some(value.to_string())),
@@ -198,6 +304,80 @@ impl LspWorker {
             file_path,
             line,
             character,
+        });
+    }
+
+    /// Request go-to-definition for a position in a file.
+    pub fn definition(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    ) {
+        let _ = self.request_tx.send(LspRequest::Definition {
+            workspace_root,
+            file_path,
+            line,
+            character,
+        });
+    }
+
+    /// Request references for a position in a file.
+    pub fn references(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    ) {
+        let _ = self.request_tx.send(LspRequest::References {
+            workspace_root,
+            file_path,
+            line,
+            character,
+        });
+    }
+
+    /// Request document symbols for a file.
+    pub fn document_symbols(&self, workspace_root: PathBuf, file_path: PathBuf) {
+        let _ = self.request_tx.send(LspRequest::DocumentSymbols {
+            workspace_root,
+            file_path,
+        });
+    }
+
+    /// Request code actions for a position in a file.
+    pub fn code_actions(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+        context: serde_json::Value,
+    ) {
+        let _ = self.request_tx.send(LspRequest::CodeAction {
+            workspace_root,
+            file_path,
+            line,
+            character,
+            context,
+        });
+    }
+
+    /// Send a custom request to the language server.
+    pub fn request_with_context(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        method: String,
+        params: serde_json::Value,
+    ) {
+        let _ = self.request_tx.send(LspRequest::CustomRequest {
+            workspace_root,
+            file_path,
+            method,
+            params,
         });
     }
 

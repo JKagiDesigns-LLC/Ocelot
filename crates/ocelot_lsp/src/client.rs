@@ -2,10 +2,13 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::jsonrpc::{Request, Response};
+use crate::jsonrpc::{ErrorObject, Message, Request, Response};
+use crate::protocol::{Registration, RegistrationParams, ServerCapabilities};
 use crate::transport::{self, TransportError};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 use tokio::io::AsyncBufReadExt;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// Errors returned by [`Client`].
 #[derive(Debug)]
@@ -46,25 +49,22 @@ impl std::fmt::Display for ClientError {
 impl std::error::Error for ClientError {}
 
 /// Initialize request parameters (LSP `InitializeParams`).
-///
-/// Kept minimal for Phase 1; additional fields are added as needed.
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeParams {
     pub process_id: Option<u32>,
     pub root_uri: Option<String>,
-    pub capabilities: serde_json::Value,
+    pub capabilities: crate::protocol::ClientCapabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_info: Option<ClientInfo>,
 }
 
 impl InitializeParams {
-    /// Build default params for the current process and a local root path.
     pub fn with_root(root_uri: String) -> Self {
         Self {
             process_id: Some(std::process::id()),
             root_uri: Some(root_uri),
-            capabilities: serde_json::json!({}),
+            capabilities: crate::protocol::ClientCapabilities::default(),
             client_info: Some(ClientInfo {
                 name: "ocelot".to_string(),
                 version: Some(env!("CARGO_PKG_VERSION").to_string()),
@@ -80,11 +80,10 @@ pub struct ClientInfo {
     pub version: Option<String>,
 }
 
-/// Initialize response result (LSP `InitializeResult`).
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct InitializeResult {
-    pub capabilities: serde_json::Value,
+    pub capabilities: crate::protocol::ServerCapabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_info: Option<ServerInfo>,
 }
@@ -97,18 +96,19 @@ pub struct ServerInfo {
 }
 
 /// A running language server connection.
-///
-/// Owns the child process and the two transport tasks that pump messages
-/// between the server and the caller.
 pub struct Client {
     server: tokio::process::Child,
-    request_tx: tokio::sync::mpsc::UnboundedSender<Request>,
-    response_rx: tokio::sync::mpsc::UnboundedReceiver<Response>,
+    outgoing_tx: UnboundedSender<Message>,
+    response_rx: UnboundedReceiver<Response>,
+    registration_rx: UnboundedReceiver<Registration>,
+    /// Capabilities advertised in the `initialize` response.
+    capabilities: ServerCapabilities,
+    /// Capabilities the server registered dynamically since startup.
+    registrations: Vec<Registration>,
     next_id: AtomicU64,
 }
 
 impl Client {
-    /// Spawn a language server from a command and start the I/O pumps.
     pub async fn spawn(mut command: tokio::process::Command) -> Result<Self, ClientError> {
         let mut server = command
             .stdin(std::process::Stdio::piped())
@@ -130,43 +130,62 @@ impl Client {
             .take()
             .ok_or(ClientError::MissingStream("stderr"))?;
 
-        let (request_tx, mut request_rx) = tokio::sync::mpsc::unbounded_channel::<Request>();
+        let (outgoing_tx, mut outgoing_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
         let (response_tx, response_rx) = tokio::sync::mpsc::unbounded_channel::<Response>();
+        let (registration_tx, registration_rx) =
+            tokio::sync::mpsc::unbounded_channel::<Registration>();
+        let (reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<Response>();
 
-        // Writer task: serialize outgoing requests/notifications.
         tokio::spawn(async move {
             let mut writer = tokio::io::BufWriter::new(stdin);
-            while let Some(req) = request_rx.recv().await {
-                if let Err(e) = transport::write_json(&mut writer, &req).await {
+            while let Some(msg) = outgoing_rx.recv().await {
+                if let Err(e) = transport::write_json(&mut writer, &msg).await {
                     eprintln!("lsp client writer error: {e}");
                     break;
                 }
             }
         });
 
-        // Reader task: deserialize incoming responses.
+        // Reply channel: responses we build for server-initiated requests
+        // (e.g. client/registerCapability) take the same path as responses the
+        // server sends us.
+        let reply_outgoing_tx = outgoing_tx.clone();
+        tokio::spawn(async move {
+            while let Some(resp) = reply_rx.recv().await {
+                if reply_outgoing_tx.send(Message::Response(resp)).is_err() {
+                    break;
+                }
+            }
+        });
+
         tokio::spawn(async move {
             let mut reader = tokio::io::BufReader::new(stdout);
             loop {
-                match transport::read_json::<_, Response>(&mut reader).await {
-                    Ok(resp) => {
-                        if response_tx.send(resp).is_err() {
-                            break;
-                        }
-                    }
+                let msg = match transport::read_json::<_, Message>(&mut reader).await {
+                    Ok(msg) => msg,
                     Err(TransportError::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                        // Server closed stdout; exit gracefully.
                         break;
                     }
                     Err(e) => {
                         eprintln!("lsp client reader error: {e}");
                         break;
                     }
+                };
+                match msg {
+                    Message::Response(resp) => {
+                        if response_tx.send(resp).is_err() {
+                            break;
+                        }
+                    }
+                    Message::Request(req) => {
+                        if handle_server_request(req, &registration_tx, &reply_tx).is_err() {
+                            break;
+                        }
+                    }
                 }
             }
         });
 
-        // Stderr drain: prevents the pipe buffer from filling and blocking.
         tokio::spawn(async move {
             let mut reader = tokio::io::BufReader::new(stderr);
             let mut line = String::new();
@@ -181,13 +200,15 @@ impl Client {
 
         Ok(Self {
             server,
-            request_tx,
+            outgoing_tx,
             response_rx,
+            registration_rx,
+            capabilities: ServerCapabilities::default(),
+            registrations: Vec::new(),
             next_id: AtomicU64::new(1),
         })
     }
 
-    /// Send the `initialize` request and wait for the response.
     pub async fn initialize(
         &mut self,
         params: InitializeParams,
@@ -198,8 +219,8 @@ impl Client {
             "initialize",
             serde_json::to_value(params).map_err(ClientError::Serialize)?,
         );
-        self.request_tx
-            .send(req)
+        self.outgoing_tx
+            .send(Message::Request(req))
             .map_err(|_| ClientError::Shutdown("request channel closed"))?;
 
         let resp = tokio::time::timeout(INIT_TIMEOUT, self.response_rx.recv())
@@ -214,15 +235,16 @@ impl Client {
         let result = resp
             .result
             .ok_or(ClientError::MissingResult("initialize"))?;
-        serde_json::from_value(result).map_err(ClientError::Json)
+        let init: InitializeResult = serde_json::from_value(result).map_err(ClientError::Json)?;
+        self.capabilities = init.capabilities.clone();
+        Ok(init)
     }
 
-    /// Send the `shutdown` request and `exit` notification, then kill the server.
     pub async fn shutdown(mut self) -> Result<(), ClientError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let req = Request::with_id(id, "shutdown", serde_json::json!(null));
-        self.request_tx
-            .send(req)
+        self.outgoing_tx
+            .send(Message::Request(req))
             .map_err(|_| ClientError::Shutdown("request channel closed"))?;
 
         let _resp = tokio::time::timeout(SHUTDOWN_TIMEOUT, self.response_rx.recv())
@@ -230,9 +252,8 @@ impl Client {
             .map_err(|_| ClientError::Timeout("shutdown"))?;
 
         let exit = Request::notification("exit", serde_json::json!(null));
-        let _ = self.request_tx.send(exit);
+        let _ = self.outgoing_tx.send(Message::Request(exit));
 
-        // Give the server a moment to exit cleanly before killing it.
         tokio::time::timeout(SHUTDOWN_TIMEOUT, self.server.wait())
             .await
             .ok();
@@ -240,19 +261,17 @@ impl Client {
         Ok(())
     }
 
-    /// Send a notification (no response expected).
     pub fn notify(
         &self,
         method: impl Into<String>,
         params: serde_json::Value,
     ) -> Result<(), ClientError> {
         let req = Request::notification(method, params);
-        self.request_tx
-            .send(req)
+        self.outgoing_tx
+            .send(Message::Request(req))
             .map_err(|_| ClientError::Shutdown("request channel closed"))
     }
 
-    /// Send a request and return the raw JSON result (or error) asynchronously.
     pub async fn request(
         &mut self,
         method: impl Into<String>,
@@ -260,8 +279,8 @@ impl Client {
     ) -> Result<serde_json::Value, ClientError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let req = Request::with_id(id, method, params);
-        self.request_tx
-            .send(req)
+        self.outgoing_tx
+            .send(Message::Request(req))
             .map_err(|_| ClientError::Shutdown("request channel closed"))?;
 
         let resp = tokio::time::timeout(REQUEST_TIMEOUT, self.response_rx.recv())
@@ -274,11 +293,89 @@ impl Client {
         }
         resp.result.ok_or(ClientError::MissingResult("request"))
     }
+
+    /// Move any dynamically registered capabilities from the reader task into
+    /// this client's registration list. Call before [`Client::supports`].
+    pub fn sync_registrations(&mut self) {
+        while let Ok(reg) = self.registration_rx.try_recv() {
+            if self.registrations.len() >= MAX_REGISTRATIONS {
+                eprintln!("lsp: registration limit reached, ignoring {}", reg.method);
+                continue;
+            }
+            self.registrations.push(reg);
+        }
+    }
+
+    /// Whether `method` is available for `path`: either advertised in the
+    /// `initialize` response or registered dynamically for this document.
+    pub fn supports(&self, method: &str, path: &Path) -> bool {
+        self.capabilities.supports(method)
+            || crate::protocol::dynamic_support(&self.registrations, method, path)
+    }
 }
 
 const INIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Upper bound on dynamically registered capabilities kept per session.
+const MAX_REGISTRATIONS: usize = 256;
+
+/// Handle a request the server initiated (`client/registerCapability` and
+/// friends): forward registrations to the client and always reply, so an
+/// unknown server method yields a JSON-RPC error instead of a dead connection.
+/// Returns `Err(())` only when the reply channel is closed.
+fn handle_server_request(
+    req: Request,
+    registration_tx: &UnboundedSender<Registration>,
+    reply_tx: &UnboundedSender<Response>,
+) -> Result<(), ()> {
+    let id = req.id.clone();
+    let (result, error) = match (req.method.as_str(), req.params) {
+        ("client/registerCapability", Some(params)) => {
+            match serde_json::from_value::<RegistrationParams>(params) {
+                Ok(parsed) => {
+                    for reg in parsed.registrations {
+                        if registration_tx.send(reg).is_err() {
+                            return Err(());
+                        }
+                    }
+                    (Some(serde_json::Value::Null), None)
+                }
+                Err(e) => (
+                    None,
+                    Some(ErrorObject {
+                        code: -32602,
+                        message: format!("invalid registration params: {e}"),
+                        data: None,
+                    }),
+                ),
+            }
+        }
+        ("client/unregisterCapability", _) | ("window/workDoneProgress/create", _) => {
+            (Some(serde_json::Value::Null), None)
+        }
+        (other, _) => (
+            None,
+            Some(ErrorObject {
+                code: -32601,
+                message: format!("method not found: {other}"),
+                data: None,
+            }),
+        ),
+    };
+
+    // No id means the server sent a notification: nothing to reply to.
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let resp = Response {
+        jsonrpc: "2.0".to_string(),
+        id: Some(id),
+        result,
+        error,
+    };
+    reply_tx.send(resp).map_err(|_| ())
+}
 
 #[cfg(test)]
 mod tests {
@@ -294,10 +391,13 @@ mod tests {
     #[test]
     fn request_builds_valid_message() {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        // We can't spawn a real server, but we can verify the request body shape.
         rt.block_on(async {
-            // next_id starts at 1, request increments to 2 if a client existed, but no client here.
-            let params = serde_json::json!({"textDocument": {"uri": "file:///tmp/test.rs"}, "position": {"line": 0, "character": 0}});
+            let params = serde_json::json!({
+                "textDocument": {
+                    "uri": "file:///tmp/test.rs",
+                    "position": { "line": 0, "character": 0 }
+                }
+            });
             let req = Request::with_id(1, "textDocument/hover", params.clone());
             assert_eq!(req.method, "textDocument/hover");
             assert_eq!(req.params, Some(params));

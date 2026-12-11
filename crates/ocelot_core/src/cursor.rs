@@ -3,7 +3,7 @@
 //! A cursor is a caret position plus an optional selection range. Multiple
 //! cursors can edit the same buffer in a single transaction.
 
-use crate::{Buffer, Position, Range, TextEdit};
+use crate::{Buffer, Position, Range, SearchOptions, TextEdit};
 
 /// A single cursor: caret position and optional selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,6 +35,25 @@ impl Cursor {
     /// True when the cursor has a non-empty selection.
     pub fn has_selection(&self) -> bool {
         self.anchor != self.pos
+    }
+
+    /// Create a cursor selecting `range`: anchor at the start, caret at the end.
+    pub fn select_range(range: Range) -> Self {
+        Self {
+            anchor: range.start,
+            pos: range.end,
+        }
+    }
+
+    /// The selected text, or `None` when there is no selection.
+    pub fn selected_text(&self, buffer: &Buffer) -> Option<String> {
+        if !self.has_selection() {
+            return None;
+        }
+        let range = self.selection_range();
+        let start = buffer.offset_of_position(range.start);
+        let end = buffer.offset_of_position(range.end);
+        Some(buffer.slice(start, end).to_string())
     }
 }
 
@@ -88,6 +107,37 @@ impl CursorSet {
     /// Remove all but the primary cursor.
     pub fn clear_secondary(&mut self) {
         self.cursors.truncate(1);
+    }
+
+    /// Add a cursor selecting each match of `pattern` in `buffer`, honoring
+    /// `opts`. The first match becomes the primary (index 0) cursor. Returns
+    /// false when the pattern is invalid or matches nothing.
+    pub fn select_all_matches(
+        &mut self,
+        buffer: &Buffer,
+        pattern: &str,
+        opts: &SearchOptions,
+    ) -> bool {
+        let Ok(matches) = buffer.find_matches_with(pattern, opts) else {
+            return false;
+        };
+        if matches.is_empty() {
+            return false;
+        }
+        self.cursors = matches
+            .iter()
+            .map(|&(start, end)| Cursor::select_range(buffer.range_of_offsets(start, end)))
+            .collect();
+        true
+    }
+
+    /// Number of cursors whose selection equals `range` (used to guard
+    /// replace-one against already-replaced selections).
+    pub fn count_selections_matching(&self, range: Range) -> usize {
+        self.cursors
+            .iter()
+            .filter(|c| c.has_selection() && c.selection_range() == range)
+            .count()
     }
 
     /// Apply the same text insertion at every cursor position.
@@ -250,5 +300,85 @@ cd
 d
 "
         );
+    }
+
+    #[test]
+    fn select_all_matches_creates_cursor_per_match() {
+        let b = Buffer::new("foo bar foo\nfoo");
+        let mut cs = CursorSet::single(Position { line: 0, column: 0 });
+        assert!(cs.select_all_matches(&b, "foo", &SearchOptions::default()));
+        assert_eq!(cs.len(), 3);
+        let primary = &cs.cursors()[0];
+        assert_eq!(
+            primary.selection_range().start,
+            Position { line: 0, column: 0 }
+        );
+        assert_eq!(
+            primary.selection_range().end,
+            Position { line: 0, column: 3 }
+        );
+        assert_eq!(primary.selected_text(&b).as_deref(), Some("foo"));
+    }
+
+    #[test]
+    fn select_all_matches_honors_whole_word() {
+        let b = Buffer::new("cat catcat");
+        let mut cs = CursorSet::single(Position { line: 0, column: 0 });
+        let opts = SearchOptions {
+            whole_word: true,
+            ..SearchOptions::default()
+        };
+        assert!(cs.select_all_matches(&b, "cat", &opts));
+        assert_eq!(cs.len(), 1);
+        assert_eq!(
+            cs.cursors()[0].selection_range().start,
+            Position { line: 0, column: 0 }
+        );
+    }
+
+    #[test]
+    fn select_all_matches_invalid_pattern_returns_false() {
+        let b = Buffer::new("cat");
+        let mut cs = CursorSet::single(Position { line: 0, column: 0 });
+        let opts = SearchOptions {
+            regex: true,
+            ..SearchOptions::default()
+        };
+        assert!(!cs.select_all_matches(&b, "[", &opts));
+        assert_eq!(cs.len(), 1); // untouched
+    }
+
+    #[test]
+    fn select_all_matches_no_match_returns_false() {
+        let b = Buffer::new("cat");
+        let mut cs = CursorSet::single(Position { line: 0, column: 0 });
+        assert!(!cs.select_all_matches(&b, "dog", &SearchOptions::default()));
+        assert_eq!(cs.len(), 1);
+    }
+
+    #[test]
+    fn selected_text_none_without_selection() {
+        let b = Buffer::new("hello");
+        let c = Cursor::new(Position { line: 0, column: 2 });
+        assert_eq!(c.selected_text(&b), None);
+    }
+
+    #[test]
+    fn count_selections_matching_detects_existing_selection() {
+        let mut cs = CursorSet::single(Position { line: 0, column: 0 });
+        cs.add(Cursor::select_range(Range {
+            start: Position { line: 0, column: 0 },
+            end: Position { line: 0, column: 3 },
+        }));
+        let range = Range {
+            start: Position { line: 0, column: 0 },
+            end: Position { line: 0, column: 3 },
+        };
+        assert_eq!(cs.count_selections_matching(range), 1);
+        let other = Range {
+            start: Position { line: 0, column: 4 },
+            end: Position { line: 0, column: 7 },
+        };
+        assert_eq!(cs.count_selections_matching(other), 0);
     }
 }

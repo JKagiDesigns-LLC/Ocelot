@@ -2505,6 +2505,7 @@ name = "ocelot_core"
 version = "0.1.0"
 dependencies = [
  "dirs",
+ "regex",
  "reqwest 0.12.28",
  "ropey",
  "serde",
@@ -2572,6 +2573,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "which",
 ]
 
 [[package]]
@@ -4545,6 +4547,15 @@ dependencies = [
  "bitflags 2.13.2",
  "js-sys",
  "web-sys",
+]
+
+[[package]]
+name = "which"
+version = "8.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02dcfab1bfc27ac683a5d3575510a6790986484b7ff56ccfc0aece0ec490f7db"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

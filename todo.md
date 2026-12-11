@@ -1,6 +1,51 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: Ocelot VS Code parity: auto-install/run marketplace extensions committed as 8cacaf3, todo reconciled as 3c98096. Pre-commit gate passed. Remaining major gaps: horizontal split orientation, fine cursor-position LSP requests, real debug adapter protocol. — Ocelot VS Code parity: terminal, settings, extensions panels committed and pushed as 2b1c2b1. Pre-commit gate passed. Next gaps: rendered syntax highlighting, branch switcher in SCM, undo/redo stack, -->
+<!-- where we left off: bash(. "$HOME/.cargo/env" && cd /mnt/storage/code/Public/Applicat) — edit(/mnt/storage/code/Public/Applications/ocelot/crates/ocelot_g) read(/mnt/storage/code/Public/Applications/ocelot/crates/ocelot_g) bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) -->
+    NotRunni) — Now `server.rs`: store capabilities per session, gate requests on static+dynamic support, -->
+   ) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
+            server,
+            outgoing_t) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
+pub struct Client ) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
+            server,
+            outgoing_t) [untranslated prose removed — this note is written in English] -->
+pub struct Client ) — Now `client.rs`: demultiplex server-initiated requests (the `client/registerCapability` pa -->
+    fn test_discovery_logic() {
+        let serv) — Now the discovery function (first candidate wins) and tests: -->
+p = Path("todo.md")
+t = p.read_text) — The harness is rewriting todo.md's header between my calls; using a direct replacement: -->
+        &mut self,
+      ) — The old icon match survived the failed edit replacing it with the clean table: -->
+        let mu) — The old icon match survived the failed edit replacing it with the clean table: -->
+            let ic) — The old icon match survived the failed edit replacing it with the clean table: -->
+            5 => "m",   // Method
+     ) — The old icon match survived the failed edit replacing it with the clean table: -->
+            ui) — Rewriting the method with correct paths and returning the scroll rect to the caller: -->
+        ) — Rewriting the method with correct paths and returning the scroll rect to the caller: -->
+    f) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
+ ) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
+            egui::SidePanel::left) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
+                          .selec) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
+        ) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
+     ) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
+//!
+//! Mirrors [`AiWorker) [untranslated prose removed — this note is written in English] -->
+//!
+//! Mirrors [`AiWorker) [untranslated prose removed — this note is written in English] -->
+//!
+//! This module) — read(crates/ocelot_lsp/src/lib.rs) read(crates/ocelot_lsp/src/protocol.rs) read(crates/ocelot_lsp/src/client.rs) running step Wire go-to-definition, references, and document symbols via LSP -->
+//!
+//! This module) [untranslated prose removed — this note is written in English] -->
+//!
+//! Maps file exten) [untranslated prose removed — this note is written in English] -->
+//!
+//! This module) — bash(git log --all --full-history crates/ocelot_lsp/src/client) bash(git show 2bfc39c:crates/ocelot_lsp/src/protocol.rs) done: `cargo test -p ocelot_core --quiet` passes tests, failed), diagnostics -->
+) — edit( let matches b.find_matches_with(patter) edit( Shared fixture: literal "foo" occurrences case-ins) read(crates/ocelot_core/src/buffer.rs) The regex pattern `foo|Foo` includes both cases in its -->
+    fn delete_removes_char_after_each_cursor() {) — Now tests in `cursor.rs`: -->
+    fn replace_all_empty_find_is_noop() {
+      ) — Now the tests. Adding to `buffer.rs`: -->
+    compile_search, match_index_at, next_m) [untranslated prose removed — this note is written in English] -->
+    ) — Now the selection helpers in `cursor.rs`: -->
+    pub case_) — edit(crates/ocelot_core/src/buffer.rs) edit(crates/ocelot_core/Cargo.toml) Now I'll add the find/replace engine. First the dependency: -->
 
 Current batch:
 
@@ -204,3 +249,25 @@ Done earlier today:
 - [x] Wire remote file into buffer/open_files
 - [x] Add tests for URL parser
 - [x] Run pre-commit gate and commit/push
+
+- [ ] 1. Build find/replace engine in ocelot_core
+- [x] 2. Auto-discover LSP servers and register capabilities dynamically
+- [ ] 3. Wire go-to-definition, references, and document symbols via LSP
+- [ ] 4. Add document symbol outline panel
+- [ ] 5. Implement code actions and quick fixes
+- [ ] 6. Implement document and selection formatting
+- [ ] 7. Add parameter hints and signature help
+- [ ] 8. Add minimap, sticky scroll, and breadcrumbs
+- [ ] 9. Add activity bar and status bar extensions
+- [ ] 10. Add palette recents, keybindings editor, notifications, and output console
+- [x] 11. Publish real release artifacts with site-matching filenames
+- [x] 12. Finish public website and fix broken Download links
+- [ ] Finish public website; fix Download links (align release workflow output ↔ site hrefs, publish real artifacts)
+- [ ] 9. Add activity bar and switchable side panels
+- [ ] 10. Extend status bar and command palette
+- [ ] 11. Add keyboard shortcuts editor
+- [ ] 12. Add notification toasts and output/debug console panel
+- [ ] You are carrying out ONE step of an approved plan. Do only this step.
+- [ ] You are carrying out ONE step of an approved plan. Do only this step.
+- [x] Prepare the briefing for this request:
+- [~] continue i think you got stuck.

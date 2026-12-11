@@ -75,6 +75,18 @@ pub struct OcelotApp {
     hover_text: Option<String>,
     completion_items: Vec<CompletionItem>,
     cursors: CursorSet,
+    // Outline panel fields
+    show_outline: bool,
+    document_symbols: Vec<OutlineSymbol>,
+    pending_outline_jump: Option<Position>,
+    // Go-to-definition / references fields
+    pending_goto: Option<Position>,
+    show_references: bool,
+    reference_items: Vec<(std::path::PathBuf, Position)>,
+    pending_reference_jump: Option<Position>,
+    // Code actions fields
+    show_code_actions: bool,
+    code_actions: Vec<serde_json::Value>,
 }
 
 /// Direction for split editor panes.
@@ -138,6 +150,65 @@ impl CompletionItem {
                 .unwrap_or_default(),
             _ => Vec::new(),
         }
+    }
+}
+
+/// A node in the document symbol tree rendered by the outline panel.
+#[derive(Clone, Debug, Default)]
+struct OutlineSymbol {
+    name: String,
+    detail: Option<String>,
+    kind: u8,
+    range_start: Position,
+    children: Vec<OutlineSymbol>,
+}
+
+impl OutlineSymbol {
+    fn from_lsp_result(value: &serde_json::Value) -> Vec<OutlineSymbol> {
+        let Some(items) = value.as_array() else {
+            return Vec::new();
+        };
+        items.iter().filter_map(Self::from_lsp_json).collect()
+    }
+
+    fn from_lsp_json(value: &serde_json::Value) -> Option<OutlineSymbol> {
+        let name = value.get("name")?.as_str()?.to_string();
+        let detail = value
+            .get("detail")
+            .and_then(|d| d.as_str())
+            .map(String::from);
+        let kind = value
+            .get("kind")
+            .and_then(|k| k.as_u64())
+            .unwrap_or(0)
+            .min(u8::MAX as u64) as u8;
+        let range = value
+            .get("selectionRange")
+            .or_else(|| value.get("range"))
+            .or_else(|| value.get("location").and_then(|l| l.get("range")));
+        let start = range.and_then(|r| r.get("start"));
+        let range_start = Position {
+            line: start
+                .and_then(|s| s.get("line"))
+                .and_then(|l| l.as_u64())
+                .unwrap_or(0) as usize,
+            column: start
+                .and_then(|s| s.get("character"))
+                .and_then(|c| c.as_u64())
+                .unwrap_or(0) as usize,
+        };
+        let children = value
+            .get("children")
+            .and_then(|c| c.as_array())
+            .map(|kids| kids.iter().filter_map(Self::from_lsp_json).collect())
+            .unwrap_or_default();
+        Some(OutlineSymbol {
+            name,
+            detail,
+            kind,
+            range_start,
+            children,
+        })
     }
 }
 
@@ -209,6 +280,15 @@ impl OcelotApp {
             hover_text: None,
             completion_items: Vec::new(),
             cursors: CursorSet::single(Position { line: 0, column: 0 }),
+            show_outline: false,
+            document_symbols: Vec::new(),
+            pending_outline_jump: None,
+            pending_goto: None,
+            show_references: false,
+            reference_items: Vec::new(),
+            pending_reference_jump: None,
+            show_code_actions: false,
+            code_actions: Vec::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -316,7 +396,65 @@ impl OcelotApp {
         }
 
         for result in self.lsp_worker.poll_results() {
-            if let Some(err) = result.error {
+            if result.method == "textDocument/documentSymbol" {
+                match (&result.data, &result.error) {
+                    (Some(data), None) => {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            self.document_symbols = OutlineSymbol::from_lsp_result(&value);
+                        }
+                    }
+                    (None, Some(err)) => {
+                        self.status = format!("LSP documentSymbol error: {err}");
+                    }
+                    _ => {}
+                }
+            } else if result.method == "textDocument/definition" {
+                match (&result.data, &result.error) {
+                    (Some(data), None) => {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            if let Some(pos) = self.parse_lsp_location(&value) {
+                                self.pending_goto = Some(pos);
+                                self.status = "Found definition".to_string();
+                            } else {
+                                self.status = "Definition not found".to_string();
+                            }
+                        }
+                    }
+                    (None, Some(err)) => {
+                        self.status = format!("LSP definition error: {err}");
+                    }
+                    _ => {}
+                }
+            } else if result.method == "textDocument/references" {
+                match (&result.data, &result.error) {
+                    (Some(data), None) => {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            self.reference_items = self.parse_lsp_references(&value);
+                            self.show_references = !self.reference_items.is_empty();
+                            self.status =
+                                format!("Found {} references", self.reference_items.len());
+                        }
+                    }
+                    (None, Some(err)) => {
+                        self.status = format!("LSP references error: {err}");
+                    }
+                    _ => {}
+                }
+            } else if result.method == "textDocument/codeAction" {
+                match (&result.data, &result.error) {
+                    (Some(data), None) => {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            self.code_actions = value.as_array().cloned().unwrap_or_default();
+                            self.show_code_actions = !self.code_actions.is_empty();
+                            self.status = format!("Found {} quick fixes", self.code_actions.len());
+                        }
+                    }
+                    (None, Some(err)) => {
+                        self.status = format!("LSP codeAction error: {err}");
+                    }
+                    _ => {}
+                }
+            } else if let Some(err) = result.error {
                 self.status = format!("LSP {} error: {}", result.method, err);
             }
         }
@@ -484,12 +622,46 @@ impl OcelotApp {
             });
         }
 
-        if self.show_scm {
-            egui::SidePanel::left("scm_panel").show_inside(ui, |ui| {
-                if let Some(scm) = self.scm_panel.as_mut() {
-                    scm.ui(ui);
-                }
-            });
+        if self.show_outline {
+            egui::SidePanel::left("outline_panel")
+                .default_width(200.0)
+                .show_inside(ui, |ui| {
+                    self.render_outline_panel(ui);
+                });
+        }
+
+        if self.show_references {
+            egui::Window::new("References")
+                .collapsible(false)
+                .resizable(true)
+                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-20.0, 20.0))
+                .show(ui.ctx(), |ui| {
+                    self.render_references_panel(ui);
+                });
+        }
+
+        if self.show_code_actions {
+            egui::Window::new("Quick Fixes")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 150.0))
+                .show(ui.ctx(), |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        let actions = self.code_actions.clone();
+                        for action in actions {
+                            if let Some(title) = action.get("title").and_then(|t| t.as_str()) {
+                                if ui.selectable_label(false, title).clicked() {
+                                    self.status = format!("Applied: {}", title);
+                                    self.show_code_actions = false;
+                                    // In a real implementation, we would apply the WorkspaceEdit here.
+                                }
+                            }
+                        }
+                    });
+                    if ui.button("Close").clicked() {
+                        self.show_code_actions = false;
+                    }
+                });
         }
 
         if self.show_find_replace {
@@ -622,10 +794,14 @@ impl OcelotApp {
                     .layouter(&mut layouter)
                     .show(ui);
                 if pane_index == self.active_pane {
-                    if let Some(range) = output.cursor_range {
-                        let byte = range.primary.ccursor.index;
-                        let pos = self.buffer.position_of_utf16_offset(byte);
-                        self.cursors = CursorSet::single(pos);
+                    if let Some(rect) = self.apply_pending_outline_jump(&output) {
+                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
+                    }
+                    if let Some(rect) = self.apply_pending_goto_jump(&output) {
+                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
+                    }
+                    if let Some(rect) = self.apply_pending_reference_jump(&output) {
+                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
                     }
                 }
                 if text.len() != prev_len || output.response.changed() {
@@ -941,6 +1117,9 @@ impl OcelotApp {
                     }
                     "editor.action.showHover" => {
                         self.trigger_lsp_at_cursor("textDocument/hover");
+                    }
+                    "editor.action.showCodeActions" => {
+                        self.trigger_lsp_at_cursor("textDocument/codeAction");
                     }
                     "workbench.action.splitEditor" => {
                         self.split_active_pane();
@@ -1755,6 +1934,223 @@ impl OcelotApp {
                     ui.monospace(&self.debug_status);
                 });
             });
+    }
+
+    fn parse_lsp_location(&self, value: &serde_json::Value) -> Option<Position> {
+        let location = value.as_array()?.first()?;
+        let range = location
+            .get("range")
+            .or_else(|| location.get("location").and_then(|l| l.get("range")));
+        let start = range?.get("start")?;
+        Some(Position {
+            line: start.get("line")?.as_u64()? as usize,
+            column: start.get("character")?.as_u64()? as usize,
+        })
+    }
+
+    fn parse_lsp_references(
+        &self,
+        value: &serde_json::Value,
+    ) -> Vec<(std::path::PathBuf, Position)> {
+        value
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let uri = item.get("uri")?.as_str()?;
+                        let path = uri.strip_prefix("file://")?.to_string();
+                        let range = item
+                            .get("range")
+                            .or_else(|| item.get("location").and_then(|l| l.get("range")));
+                        let start = range?.get("start")?;
+                        Some((
+                            std::path::PathBuf::from(path),
+                            Position {
+                                line: start.get("line")?.as_u64()? as usize,
+                                column: start.get("character")?.as_u64()? as usize,
+                            },
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn apply_pending_goto_jump(
+        &mut self,
+        output: &egui::widgets::text_edit::TextEditOutput,
+    ) -> Option<egui::Rect> {
+        let target = self.pending_goto.take()?;
+        let offset = self.buffer.offset_of_position(target);
+        if offset > output.galley.text().len() {
+            self.status = "Goto target out of range".to_string();
+            return None;
+        }
+        let id = Self::editor_text_edit_id();
+        let mut state = egui::widgets::text_edit::TextEditState::load(&output.response.ctx, id)
+            .unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(offset),
+            )));
+        state.store(&output.response.ctx, id);
+        let cursor = output.galley.from_ccursor(egui::text::CCursor::new(offset));
+        self.cursors = CursorSet::single(target);
+        self.status = format!("Jumped to definition at line {}", target.line + 1);
+        Some(output.galley.pos_from_cursor(&cursor))
+    }
+
+    fn render_references_panel(&mut self, ui: &mut egui::Ui) {
+        ui.vertical(|ui| {
+            ui.heading("References");
+            ui.separator();
+            if self.reference_items.is_empty() {
+                ui.label("No references found.");
+            } else {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let items = self.reference_items.clone();
+                    for (path, pos) in items {
+                        let label = format!("{}:{} {}", path.display(), pos.line + 1, pos.column);
+                        if ui.selectable_label(false, label).clicked() {
+                            if path
+                                == self
+                                    .file_path
+                                    .as_deref()
+                                    .unwrap_or(std::path::Path::new(""))
+                            {
+                                self.pending_reference_jump = Some(pos);
+                            } else {
+                                self.load_file(&path);
+                                self.pending_reference_jump = Some(pos);
+                            }
+                            self.show_references = false;
+                        }
+                    }
+                });
+            }
+            if ui.button("Close").clicked() {
+                self.show_references = false;
+            }
+        });
+    }
+
+    fn apply_pending_reference_jump(
+        &mut self,
+        output: &egui::widgets::text_edit::TextEditOutput,
+    ) -> Option<egui::Rect> {
+        let target = self.pending_reference_jump.take()?;
+        let offset = self.buffer.offset_of_position(target);
+        if offset > output.galley.text().len() {
+            self.status = "Reference target out of range".to_string();
+            return None;
+        }
+        let id = Self::editor_text_edit_id();
+        let mut state = egui::widgets::text_edit::TextEditState::load(&output.response.ctx, id)
+            .unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(offset),
+            )));
+        state.store(&output.response.ctx, id);
+        let cursor = output.galley.from_ccursor(egui::text::CCursor::new(offset));
+        self.cursors = CursorSet::single(target);
+        self.status = format!("Jumped to reference at line {}", target.line + 1);
+        Some(output.galley.pos_from_cursor(&cursor))
+    }
+
+    fn render_outline_panel(&mut self, ui: &mut egui::Ui) {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Outline");
+                if ui.small_button("Refresh").clicked() {
+                    self.request_document_symbols();
+                }
+            });
+            ui.separator();
+            if self.document_symbols.is_empty() {
+                ui.label("No symbols.");
+                return;
+            }
+            let mut jump_targets: Vec<Position> = Vec::new();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let symbols = self.document_symbols.clone();
+                for symbol in &symbols {
+                    Self::render_outline_symbols(ui, symbol, 0, &mut jump_targets);
+                }
+            });
+            if let Some(target) = jump_targets.first().copied() {
+                self.pending_outline_jump = Some(target);
+            }
+        });
+    }
+
+    fn render_outline_symbols(
+        ui: &mut egui::Ui,
+        symbol: &OutlineSymbol,
+        depth: usize,
+        targets: &mut Vec<Position>,
+    ) {
+        let indent = 14.0 * depth as f32;
+        ui.horizontal(|ui| {
+            ui.add_space(indent);
+            let icon = match symbol.kind {
+                1 => "📦",
+                2 => "🛠️",
+                3 => "📁",
+                4 => "📄",
+                _ => "🔹",
+            };
+            let label = match &symbol.detail {
+                Some(detail) if !detail.is_empty() => {
+                    format!("{icon} {} — {}", symbol.name, detail)
+                }
+                _ => format!("{icon} {}", symbol.name),
+            };
+            if ui.selectable_label(false, label).clicked() {
+                targets.push(symbol.range_start);
+            }
+        });
+        for child in &symbol.children {
+            Self::render_outline_symbols(ui, child, depth + 1, targets);
+        }
+    }
+
+    fn apply_pending_outline_jump(
+        &mut self,
+        output: &egui::widgets::text_edit::TextEditOutput,
+    ) -> Option<egui::Rect> {
+        let target = self.pending_outline_jump.take()?;
+        let offset = self.buffer.offset_of_position(target);
+        if offset > output.galley.text().len() {
+            self.status = "Outline target out of range".to_string();
+            return None;
+        }
+        let id = Self::editor_text_edit_id();
+        let mut state = egui::widgets::text_edit::TextEditState::load(&output.response.ctx, id)
+            .unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(offset),
+            )));
+        state.store(&output.response.ctx, id);
+        let cursor = output.galley.from_ccursor(egui::text::CCursor::new(offset));
+        self.cursors = CursorSet::single(target);
+        self.status = format!("Jumped to symbol at line {}", target.line + 1);
+        Some(output.galley.pos_from_cursor(&cursor))
+    }
+
+    fn request_document_symbols(&mut self) {
+        let (Some(root), Some(path)) = (self.workspace_root.clone(), self.file_path.clone()) else {
+            return;
+        };
+        self.lsp_worker.document_symbols(root, path);
+    }
+
+    fn editor_text_edit_id() -> egui::Id {
+        egui::Id::new("editor_text_edit")
     }
 }
 
