@@ -4,6 +4,7 @@ pub mod buffer;
 pub mod cursor;
 pub mod keymap;
 pub mod settings;
+pub mod snippets;
 pub mod syntax;
 pub mod theme;
 pub mod workspace;

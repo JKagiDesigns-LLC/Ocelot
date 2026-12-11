@@ -170,3 +170,11 @@ Done earlier today:
 - [x] Implement fine cursor-position LSP requests (send accurate UTF-16 position)
 - [x] Wire real debug adapter protocol (launch, breakpoints, threads, variables)
 - [x] Run pre-commit gate and commit/push each feature
+
+## Ocelot VS Code parity: next feature batch
+
+- [ ] Snippets + Emmet expansion
+- [ ] Git history/blame view
+- [ ] Workspace settings layers (user/workspace/folder)
+- [ ] Remote file system / SFTP opening
+- [ ] Run pre-commit gate and commit/push each feature
