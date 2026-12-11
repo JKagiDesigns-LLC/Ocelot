@@ -87,3 +87,11 @@ Done earlier today:
 - [x] Add command palette entries for split and marketplace install
 - [x] Add tests for pure helpers
 - [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: split editor panes + auto-indent + LSP hover
+
+- [ ] Implement actual split editor pane layout (vertical/horizontal)
+- [ ] Add auto-indent on newline for brace languages
+- [ ] Add LSP hover/completion rendering in editor popup
+- [ ] Add tests for new pure logic
+- [ ] Run pre-commit gate and commit/push

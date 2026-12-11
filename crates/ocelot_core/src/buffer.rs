@@ -134,6 +134,36 @@ impl Buffer {
         self.rope.to_string()
     }
 
+    /// True if the buffer ends with an opening brace on the current line.
+    pub fn should_indent(&self, line: usize) -> bool {
+        let Some(text) = self.line(line).trim_end().chars().last() else {
+            return false;
+        };
+        matches!(text, '{' | '(' | '[')
+    }
+
+    /// Insert a newline at the given position and apply auto-indent.
+    /// Returns the updated text. Currently only supports brace-style languages.
+    pub fn insert_newline(&mut self, line: usize, column: usize) {
+        let current = self.line(line);
+        let leading: String = current.chars().take_while(|c| c.is_whitespace()).collect();
+        let mut next = "
+"
+        .to_string();
+        next.push_str(&leading);
+        if self.should_indent(line) {
+            next.push_str("    ");
+        }
+        let edit = TextEdit {
+            range: Range {
+                start: Position { line, column },
+                end: Position { line, column },
+            },
+            new_text: next,
+        };
+        self.apply_edit(&edit);
+    }
+
     /// Get a line (without the trailing newline).
     ///
     /// # Panics
