@@ -173,7 +173,7 @@ Done earlier today:
 
 ## Ocelot VS Code parity: next feature batch
 
-- [ ] Snippets + Emmet expansion
+- [x] Snippets + Emmet expansion
 - [ ] Git history/blame view
 - [ ] Workspace settings layers (user/workspace/folder)
 - [ ] Remote file system / SFTP opening
