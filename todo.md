@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: done: Briefing: Ocelot 1-for-1 VS Code feature parity Repo: `/mnt/storage/code/Public/Applications/ocelot` (Rust workspace, branch `main`, HEAD `6904d897ad3a`, dirty file). Prior turn already delivered full -->
+<!-- where we left off: Ocelot VS Code parity: terminal, settings, extensions panels committed and pushed as 2b1c2b1. Pre-commit gate passed. Next gaps: rendered syntax highlighting, branch switcher in SCM, undo/redo stack, debugging. — done: Briefing: Ocelot 1-for-1 VS Code feature parity Repo: `/mnt/storage/code/Public/Applications/ocelot` (Rust workspace, branch `main`, HEAD `6904d897ad3a`, dirty file). Prior turn already -->
 
 Current batch:
 
