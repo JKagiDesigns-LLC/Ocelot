@@ -118,8 +118,16 @@ Done earlier today:
 
 ## Ocelot VS Code parity: wire DAP client into GUI debug panel
 
-- [ ] Add ocelot_debug dependency to ocelot_gui
-- [ ] Add debug_adapter field and start/stop helpers to OcelotApp
-- [ ] Update debug panel Start/Stop buttons to launch/terminate configured adapter
-- [ ] Add tests for debug panel state transitions
+- [x] Add ocelot_debug dependency to ocelot_gui
+- [x] Add debug_adapter field and start/stop helpers to OcelotApp
+- [x] Update debug panel Start/Stop buttons to launch/terminate configured adapter
+- [x] Add tests for debug panel state transitions
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: finishing touches (F5, status bar, completion insert)
+
+- [ ] Bind F5 to workbench.action.debug.start
+- [ ] Add status bar line/column display
+- [ ] Implement completion item insertion into active buffer
+- [ ] Add tests where pure
 - [ ] Run pre-commit gate and commit/push

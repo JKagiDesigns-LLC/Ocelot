@@ -169,6 +169,15 @@ impl VscodeKeymap {
                     context: None,
                     action: Action::Command("redo".to_string()),
                 },
+                KeyBinding {
+                    keys: vec![KeyChord {
+                        modifiers: Vec::new(),
+                        key: KeyCode::F(5),
+                    }],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.debug.start".to_string()),
+                },
             ],
         }
     }

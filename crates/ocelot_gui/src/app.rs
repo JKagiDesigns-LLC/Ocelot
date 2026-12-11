@@ -243,6 +243,28 @@ impl OcelotApp {
         }
     }
 
+    fn insert_completion_at_cursor(&mut self, text: &str) {
+        let Some((byte_offset, _)) = self.cursor_position else {
+            return;
+        };
+        let pos = self.buffer.position_of_utf16_offset(byte_offset);
+        let edit = ocelot_core::TextEdit {
+            range: ocelot_core::Range {
+                start: pos,
+                end: pos,
+            },
+            new_text: text.to_string(),
+        };
+        self.buffer.apply_edit(&edit);
+        if let Some((_, b)) = self
+            .open_files
+            .get_mut(self.panes[self.active_pane].tab_index)
+        {
+            *b = self.buffer.clone();
+        }
+        self.completion_items.clear();
+    }
+
     fn load_file(&mut self, path: &std::path::Path) {
         if let Ok(text) = std::fs::read_to_string(path) {
             let buffer = Buffer::new(text.clone());
@@ -644,6 +666,7 @@ impl OcelotApp {
                         );
                     }
                     if !self.completion_items.is_empty() {
+                        let items: Vec<CompletionItem> = self.completion_items.clone();
                         egui::Window::new("Completions")
                             .collapsible(false)
                             .movable(false)
@@ -652,15 +675,17 @@ impl OcelotApp {
                                 egui::ScrollArea::vertical()
                                     .max_height(200.0)
                                     .show(ui, |ui| {
-                                        for item in &self.completion_items {
+                                        for item in items {
                                             let label = item
                                                 .detail
                                                 .as_ref()
                                                 .map(|d| format!("{} -- {}", item.label, d))
                                                 .unwrap_or_else(|| item.label.clone());
                                             if ui.selectable_label(false, label).clicked() {
+                                                let label = item.label.clone();
+                                                self.insert_completion_at_cursor(&label);
                                                 self.status =
-                                                    format!("Insert completion: {}", item.label);
+                                                    format!("Inserted completion: {}", item.label);
                                             }
                                         }
                                     });
@@ -1643,6 +1668,17 @@ impl OcelotApp {
                         if ui.button("Stop").clicked() && self.debug_running {
                             self.stop_debugging();
                         }
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        let (line, col) = self
+                            .cursor_position
+                            .map(|(byte, _)| {
+                                let pos = self.buffer.position_of_utf16_offset(byte);
+                                (pos.line as u32 + 1, pos.column as u32 + 1)
+                            })
+                            .unwrap_or((0, 0));
+                        ui.label(format!("Ln {}, Col {}", line, col));
                     });
                     ui.separator();
                     ui.label("Debug console:");
