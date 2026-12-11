@@ -266,6 +266,118 @@ impl ScmPanel {
         self.selected_path = Some(path.to_string());
     }
 
+    /// Parses a line from `git log --pretty=format:...` output.
+    fn parse_log_line(line: &str) -> Option<CommitEntry> {
+        let mut parts = line.splitn(4, '|');
+        let sha = parts.next()?.to_string();
+        let date = parts.next()?.to_string();
+        let author = parts.next()?.to_string();
+        let subject = parts.next()?.to_string();
+        if sha.is_empty() || subject.is_empty() {
+            return None;
+        }
+        Some(CommitEntry {
+            sha,
+            subject,
+            author,
+            date,
+        })
+    }
+
+    #[allow(dead_code)]
+    /// Parses a line from `git blame --porcelain` style output.
+    fn parse_blame_line(line: &str) -> Option<BlameLine> {
+        let mut parts = line.split_whitespace();
+        let sha = parts.next()?.to_string();
+        let line_number = parts.next().and_then(|p| p.parse::<usize>().ok())?;
+        let author = parts.collect::<Vec<_>>().join(" ");
+        Some(BlameLine {
+            sha,
+            author,
+            line_number,
+        })
+    }
+
+    /// Loads the commit history for the entire repo or a path.
+    fn load_history(project_root: &str, path: Option<&str>) -> Vec<CommitEntry> {
+        let mut args = vec![
+            "log",
+            "--pretty=format:%H|%ad|%an|%s",
+            "--date=short",
+            "--no-merges",
+            "-n",
+            "50",
+        ];
+        if let Some(p) = path {
+            args.push("--");
+            args.push(p);
+        }
+        let output = Command::new("git")
+            .args(&args)
+            .current_dir(project_root)
+            .output();
+        match output {
+            Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(Self::parse_log_line)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Loads blame annotations for a file.
+    fn load_blame(project_root: &str, path: &str) -> Vec<BlameLine> {
+        let output = Command::new("git")
+            .args(["blame", "--line-porcelain", path])
+            .current_dir(project_root)
+            .output();
+        match output {
+            Ok(output) if output.status.success() => {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let mut lines = Vec::new();
+                let mut current_sha = String::new();
+                let mut current_author = String::new();
+                let mut line_number = 0;
+                for raw in text.lines() {
+                    if let Some(sha) = raw.split_whitespace().next() {
+                        if sha.len() >= 7 && raw.contains("line ") {
+                            line_number += 1;
+                            current_sha = sha.to_string();
+                        }
+                    }
+                    if raw.starts_with("author ") {
+                        current_author = raw.strip_prefix("author ").unwrap_or("").to_string();
+                    }
+                    if raw.starts_with('\t') {
+                        lines.push(BlameLine {
+                            sha: current_sha.clone(),
+                            author: current_author.clone(),
+                            line_number,
+                        });
+                    }
+                }
+                lines
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Toggle the history view and load it for the selected path.
+    pub fn toggle_history(&mut self) {
+        self.show_history = !self.show_history;
+        if self.show_history {
+            let path = self.selected_path.clone();
+            self.history = Self::load_history(&self.project_root, path.as_deref());
+        }
+    }
+
+    /// Load blame for the currently selected file.
+    pub fn load_blame_for_selected(&mut self) {
+        if let Some(path) = self.selected_path.clone() {
+            self.blame = Self::load_blame(&self.project_root, &path);
+        }
+    }
+
     /// Lists local branches in a Git repository.
     fn list_branches(project_root: &str) -> Vec<String> {
         let output = Command::new("git")
@@ -473,6 +585,12 @@ impl ScmPanel {
             if ui.button("Push").clicked() {
                 self.push();
             }
+            if ui.button("History").clicked() {
+                self.toggle_history();
+            }
+            if ui.button("Blame").clicked() {
+                self.load_blame_for_selected();
+            }
         });
 
         if !self.diff_text.is_empty() {
@@ -482,6 +600,43 @@ impl ScmPanel {
                 .max_height(180.0)
                 .show(ui, |ui| {
                     ui.monospace(&self.diff_text);
+                });
+        }
+
+        if self.show_history {
+            ui.separator();
+            ui.label("History");
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    for commit in self.history.clone() {
+                        let label = format!(
+                            "{} {} - {}",
+                            &commit.sha[..commit.sha.len().min(8)],
+                            commit.date,
+                            commit.subject
+                        );
+                        let selected = self.selected_commit.as_ref() == Some(&commit.sha);
+                        if ui.selectable_label(selected, label).clicked() {
+                            self.selected_commit = Some(commit.sha);
+                        }
+                    }
+                });
+        }
+
+        if !self.blame.is_empty() {
+            ui.separator();
+            ui.label("Blame");
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    for line in self.blame.iter().take(50) {
+                        let short_sha = &line.sha[..line.sha.len().min(8)];
+                        ui.label(format!(
+                            "{:>6} {} {}",
+                            line.line_number, short_sha, line.author
+                        ));
+                    }
                 });
         }
 
@@ -588,6 +743,25 @@ mod tests {
         let expected = "a1b2c3d4e5f67890";
         let parsed = ScmPanel::parse_head_ref(content);
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn test_parse_log_line() {
+        let line = "abc123|2026-12-11|Alice|Initial commit";
+        let parsed = ScmPanel::parse_log_line(line).unwrap();
+        assert_eq!(parsed.sha, "abc123");
+        assert_eq!(parsed.date, "2026-12-11");
+        assert_eq!(parsed.author, "Alice");
+        assert_eq!(parsed.subject, "Initial commit");
+    }
+
+    #[test]
+    fn test_parse_blame_line() {
+        let line = "abc123 3 John Doe";
+        let parsed = ScmPanel::parse_blame_line(line).unwrap();
+        assert_eq!(parsed.sha, "abc123");
+        assert_eq!(parsed.line_number, 3);
+        assert_eq!(parsed.author, "John Doe");
     }
 
     #[test]

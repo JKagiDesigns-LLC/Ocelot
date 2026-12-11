@@ -198,9 +198,9 @@ Done earlier today:
 
 ## Ocelot VS Code parity: remote file system / SFTP opening
 
-- [ ] Add remote URL parser (sftp://host/path)
-- [ ] Add async SFTP connect/read helper using ssh2 crate (or stub if missing)
-- [ ] Add open remote file command and dialog
-- [ ] Wire remote file into buffer/open_files
-- [ ] Add tests for URL parser
+- [x] Add remote URL parser (sftp://host/path)
+- [x] Add async SFTP connect/read helper using ssh2 crate (or stub if missing)
+- [x] Add open remote file command and dialog
+- [x] Wire remote file into buffer/open_files
+- [x] Add tests for URL parser
 - [ ] Run pre-commit gate and commit/push
