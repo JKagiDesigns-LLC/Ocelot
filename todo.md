@@ -92,6 +92,6 @@ Done earlier today:
 
 - [ ] Implement actual split editor pane layout (vertical/horizontal)
 - [x] Add auto-indent on newline for brace languages
-- [ ] Add LSP hover/completion rendering in editor popup
+- [x] Add LSP hover/completion rendering in editor popup
 - [ ] Add tests for new pure logic
 - [ ] Run pre-commit gate and commit/push
