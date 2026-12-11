@@ -327,6 +327,117 @@ impl OcelotApp {
         }
     }
 
+    fn apply_code_action(&mut self, action: &serde_json::Value) {
+        if let Some(edit) = action.get("edit") {
+            self.apply_workspace_edit(edit);
+        }
+    }
+
+    fn apply_workspace_edit(&mut self, edit: &serde_json::Value) {
+        if let Some(changes) = edit.get("documentChanges").and_then(|v| v.as_array()) {
+            for change in changes {
+                self.apply_text_document_edit(change);
+            }
+        } else if let Some(changes) = edit.get("changes").and_then(|v| v.as_object()) {
+            for (uri, edits) in changes {
+                if let Some(path) = Self::uri_to_path(uri) {
+                    if let Some(arr) = edits.as_array() {
+                        self.apply_edits_to_path(&path, arr);
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_text_document_edit(&mut self, change: &serde_json::Value) {
+        let path;
+        let edits;
+        if let Some(text_doc) = change.get("textDocument").and_then(|v| v.as_object()) {
+            let uri = text_doc
+                .get("uri")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let Some(p) = Self::uri_to_path(uri) else {
+                return;
+            };
+            path = p;
+            edits = change.get("edits").and_then(|v| v.as_array()).cloned();
+        } else if let Some(uri) = change.get("uri").and_then(|v| v.as_str()) {
+            let Some(p) = Self::uri_to_path(uri) else {
+                return;
+            };
+            path = p;
+            edits = change.get("edits").and_then(|v| v.as_array()).cloned();
+        } else {
+            return;
+        };
+        let edits = edits.unwrap_or_default();
+        self.apply_edits_to_path(&path, &edits);
+    }
+
+    fn uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
+        uri.strip_prefix("file://").map(std::path::PathBuf::from)
+    }
+
+    fn apply_edits_to_path(&mut self, path: &std::path::Path, edits: &Vec<serde_json::Value>) {
+        let owned_path = path.to_path_buf();
+        let mut buffer = None;
+        for (i, (p, b)) in self.open_files.iter().enumerate() {
+            if p == &owned_path {
+                buffer = Some((i, b.clone()));
+                break;
+            }
+        }
+        let (idx, mut buf) = match buffer {
+            Some(pair) => pair,
+            None => {
+                let text = match std::fs::read_to_string(&owned_path) {
+                    Ok(t) => t,
+                    Err(_) => return,
+                };
+                let idx = self.open_files.len();
+                self.open_files
+                    .push((owned_path.clone(), ocelot_core::Buffer::new(&text)));
+                self.panes[self.active_pane].tab_index = idx;
+                (idx, ocelot_core::Buffer::new(&text))
+            }
+        };
+
+        let mut text_edits: Vec<ocelot_core::TextEdit> = Vec::new();
+        for edit in edits {
+            if let (Some(range), Some(new_text)) = (
+                edit.get("range").and_then(|r| r.as_object()),
+                edit.get("newText").and_then(|t| t.as_str()),
+            ) {
+                let Some(start) = Self::lsp_position_to_core(range.get("start")) else {
+                    continue;
+                };
+                let Some(end) = Self::lsp_position_to_core(range.get("end")) else {
+                    continue;
+                };
+                text_edits.push(ocelot_core::TextEdit {
+                    range: ocelot_core::Range { start, end },
+                    new_text: new_text.to_string(),
+                });
+            }
+        }
+        buf.apply_edits(&mut text_edits);
+        self.open_files[idx].1 = buf.clone();
+        if self.file_path.as_ref() == Some(&owned_path) {
+            self.buffer = buf;
+        }
+    }
+
+    fn lsp_position_to_core(value: Option<&serde_json::Value>) -> Option<ocelot_core::Position> {
+        let obj = value?.as_object()?;
+        let line = obj.get("line")?.as_u64()? as usize;
+        let character = obj.get("character")?.as_u64()? as usize;
+        Some(ocelot_core::Position {
+            line,
+            column: character,
+        })
+    }
+
     fn insert_completion_at_cursor(&mut self, text: &str) {
         let Some(cursor) = self.cursors.cursors().first().copied() else {
             return;
@@ -651,9 +762,9 @@ impl OcelotApp {
                         for action in actions {
                             if let Some(title) = action.get("title").and_then(|t| t.as_str()) {
                                 if ui.selectable_label(false, title).clicked() {
+                                    self.apply_code_action(&action);
                                     self.status = format!("Applied: {}", title);
                                     self.show_code_actions = false;
-                                    // In a real implementation, we would apply the WorkspaceEdit here.
                                 }
                             }
                         }
