@@ -41,6 +41,8 @@ jobs:
           key: ${{ matrix.target }}
       - name: Build release binaries
         run: cargo build --release --bin ocelot_editor --target ${{ matrix.target }}
+        env:
+          TERM: ""
       - name: Build packager
         run: cargo build --release --bin ocelot_packaging
       - name: Package with installer (Linux)
