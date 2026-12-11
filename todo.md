@@ -95,8 +95,15 @@ Done earlier today:
 
 ## Ocelot VS Code parity: horizontal split orientation
 
-- [ ] Add SplitOrientation enum and orientation field to pane model
-- [ ] Add toggle split orientation command and keybinding
-- [ ] Update render_panes to lay out horizontal vs vertical
-- [ ] Add tests for pane orientation
+- [x] Add SplitOrientation enum and orientation field to pane model
+- [x] Add toggle split orientation command and keybinding
+- [x] Update render_panes to lay out horizontal vs vertical
+- [x] Add tests for pane orientation
+- [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: fine cursor-position LSP requests
+
+- [ ] Track cursor position from TextEdit output and compute line/column accurately
+- [ ] Trigger hover/completion LSP requests on demand (Ctrl+Hover / Ctrl+Space)
+- [ ] Add tests for position conversion in Buffer
 - [ ] Run pre-commit gate and commit/push

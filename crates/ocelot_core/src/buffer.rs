@@ -134,6 +134,16 @@ impl Buffer {
         self.rope.to_string()
     }
 
+    /// Convert a UTF-16 code-unit offset into a (line, column) position in the buffer.
+    pub fn position_of_utf16_offset(&self, offset: usize) -> Position {
+        let rope_len = self.rope.len_bytes();
+        if rope_len == 0 {
+            return Position { line: 0, column: 0 };
+        }
+        let byte_offset = offset.min(rope_len);
+        self.position_of_offset(byte_offset)
+    }
+
     /// True if the buffer ends with an opening brace on the current line.
     pub fn should_indent(&self, line: usize) -> bool {
         let Some(text) = self.line(line).trim_end().chars().last() else {

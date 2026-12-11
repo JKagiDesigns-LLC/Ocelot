@@ -69,6 +69,7 @@ pub struct OcelotApp {
     debug_config: String,
     hover_text: Option<String>,
     completion_items: Vec<CompletionItem>,
+    cursor_position: Option<(usize, usize)>, // (byte_offset, char_index)
 }
 
 /// Direction for split editor panes.
@@ -199,6 +200,7 @@ impl OcelotApp {
             debug_config: String::new(),
             hover_text: None,
             completion_items: Vec::new(),
+            cursor_position: None,
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -211,6 +213,30 @@ impl OcelotApp {
 
     pub fn router_mut(&mut self) -> &mut AiRouter {
         &mut self.ai_router
+    }
+
+    fn trigger_lsp_at_cursor(&mut self, request_method: &str) {
+        let Some(root) = self.workspace_root.clone() else {
+            return;
+        };
+        let Some(path) = self.file_path.clone() else {
+            return;
+        };
+        let Some((byte_offset, _)) = self.cursor_position else {
+            return;
+        };
+        let pos = self.buffer.position_of_utf16_offset(byte_offset);
+        match request_method {
+            "textDocument/hover" => {
+                self.lsp_worker
+                    .hover(root, path, pos.line as u32, pos.column as u32)
+            }
+            "textDocument/completion" => {
+                self.lsp_worker
+                    .complete(root, path, pos.line as u32, pos.column as u32)
+            }
+            _ => {}
+        }
     }
 
     fn load_file(&mut self, path: &std::path::Path) {
@@ -569,6 +595,12 @@ impl OcelotApp {
                     .font(egui::TextStyle::Monospace)
                     .layouter(&mut layouter)
                     .show(ui);
+                if pane_index == self.active_pane {
+                    self.cursor_position = output.cursor_range.map(|r| {
+                        let byte = r.primary.ccursor.index;
+                        (byte, byte)
+                    });
+                }
                 if text.len() != prev_len || output.response.changed() {
                     let new_buffer = Buffer::new(text);
                     if let Some((_, b)) = self.open_files.get_mut(self.panes[pane_index].tab_index)
@@ -873,6 +905,12 @@ impl OcelotApp {
                     "workbench.action.installExtensions" => {
                         self.show_extensions = true;
                         self.search_marketplace();
+                    }
+                    "editor.action.triggerSuggest" => {
+                        self.trigger_lsp_at_cursor("textDocument/completion");
+                    }
+                    "editor.action.showHover" => {
+                        self.trigger_lsp_at_cursor("textDocument/hover");
                     }
                     "workbench.action.splitEditor" => {
                         self.split_active_pane();
