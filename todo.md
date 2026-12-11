@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: bash(. "$HOME/.cargo/env" && cd /mnt/storage/code/Public/Applicat) — edit(/mnt/storage/code/Public/Applications/ocelot/crates/ocelot_g) read(/mnt/storage/code/Public/Applications/ocelot/crates/ocelot_g) bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) -->
+<!-- where we left off: bash(. "$HOME/.cargo/env" && cd /mnt/storage/code/Public/Applicat) — bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) edit(/mnt/storage/code/Public/Applications/ocelot/crates/ocelot_g) read(/mnt/storage/code/Public/Applications/ocelot/crates/ocelot_g) -->
     NotRunni) — Now `server.rs`: store capabilities per session, gate requests on static+dynamic support, -->
    ) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
             server,
@@ -250,10 +250,10 @@ Done earlier today:
 - [x] Add tests for URL parser
 - [x] Run pre-commit gate and commit/push
 
-- [ ] 1. Build find/replace engine in ocelot_core
+- [x] 1. Build find/replace engine in ocelot_core
 - [x] 2. Auto-discover LSP servers and register capabilities dynamically
-- [ ] 3. Wire go-to-definition, references, and document symbols via LSP
-- [ ] 4. Add document symbol outline panel
+- [x] 3. Wire go-to-definition, references, and document symbols via LSP
+- [x] 4. Add document symbol outline panel
 - [ ] 5. Implement code actions and quick fixes
 - [ ] 6. Implement document and selection formatting
 - [ ] 7. Add parameter hints and signature help
@@ -267,7 +267,4 @@ Done earlier today:
 - [ ] 10. Extend status bar and command palette
 - [ ] 11. Add keyboard shortcuts editor
 - [ ] 12. Add notification toasts and output/debug console panel
-- [ ] You are carrying out ONE step of an approved plan. Do only this step.
-- [ ] You are carrying out ONE step of an approved plan. Do only this step.
 - [x] Prepare the briefing for this request:
-- [~] continue i think you got stuck.
