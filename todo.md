@@ -112,3 +112,10 @@ Done earlier today:
 - [ ] Add close-pane and switch-pane support
 - [x] Add unit tests for pane model logic
 - [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: active pane switching + LSP completion list
+
+- [ ] Add active pane switching commands and click-to-focus
+- [ ] Render LSP completion items as a selectable popup list
+- [ ] Add tests for completion item parsing
+- [ ] Run pre-commit gate and commit/push

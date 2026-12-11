@@ -416,6 +416,14 @@ impl OcelotApp {
         }
     }
 
+    fn focus_next_pane(&mut self) {
+        self.active_pane = (self.active_pane + 1) % self.panes.len();
+    }
+
+    fn focus_previous_pane(&mut self) {
+        self.active_pane = (self.active_pane + self.panes.len() - 1) % self.panes.len();
+    }
+
     fn split_active_pane(&mut self) {
         if self.panes.len() >= 4 {
             self.status = "Maximum of 4 editor panes".to_string();
@@ -448,6 +456,12 @@ impl OcelotApp {
             let available = ui.available_size_before_wrap();
             let width = available.x / n as f32;
             let (_, rect) = ui.allocate_space(egui::vec2(width, available.y));
+            if ui
+                .interact(rect, egui::Id::new(("pane", idx)), egui::Sense::click())
+                .clicked()
+            {
+                self.active_pane = idx;
+            }
             let mut child_ui =
                 ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()));
             self.render_pane(&mut child_ui, idx);
@@ -757,6 +771,21 @@ impl OcelotApp {
                     "workbench.action.splitEditor" => {
                         self.split_active_pane();
                     }
+                    "workbench.action.focusFirstEditorGroup" => {
+                        self.active_pane = 0;
+                    }
+                    "workbench.action.focusSecondEditorGroup" => {
+                        self.active_pane = 1.min(self.panes.len() - 1);
+                    }
+                    "workbench.action.focusNextGroup" => {
+                        self.focus_next_pane();
+                    }
+                    "workbench.action.focusPreviousGroup" => {
+                        self.focus_previous_pane();
+                    }
+                    "workbench.action.closeGroup" => {
+                        self.close_pane(self.active_pane);
+                    }
                     _ => {}
                 }
             }
@@ -799,6 +828,9 @@ impl OcelotApp {
             ("Toggle Global Search", "workbench.action.globalSearch"),
             ("Install Extensions", "workbench.action.installExtensions"),
             ("Split Editor", "workbench.action.splitEditor"),
+            ("Focus Next Pane", "workbench.action.focusNextGroup"),
+            ("Focus Previous Pane", "workbench.action.focusPreviousGroup"),
+            ("Close Pane", "workbench.action.closeGroup"),
             ("Start Debugging", "workbench.action.debug.start"),
             ("Toggle Command Palette", "workbench.action.showCommands"),
             (
