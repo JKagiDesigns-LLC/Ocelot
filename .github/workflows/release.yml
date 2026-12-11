@@ -64,15 +64,15 @@ jobs:
           Copy-Item -Recurse website dist/ocelot/
           Copy-Item LICENSE, CONTRIBUTING.md dist/ocelot/ -ErrorAction SilentlyContinue
           Compress-Archive -Path dist/ocelot -DestinationPath dist/${{ matrix.archive }}
-        - name: Upload artifact
-          uses: actions/upload-artifact@v4
-          with:
-            name: ${{ matrix.archive }}
-            path: dist/${{ matrix.archive }}
-        - name: Attach assets to the published release
-          if: startsWith(github.ref, 'refs/tags/')
-          uses: softprops/action-gh-release@v2
-          with:
-            files: dist/${{ matrix.archive }}
-            generate_release_notes: true
-            fail_on_unmatched_files: true
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: dist/${{ matrix.archive }}
+      - name: Attach assets to the published release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/${{ matrix.archive }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true

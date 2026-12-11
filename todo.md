@@ -262,7 +262,7 @@ Done earlier today:
 - [x] 10. Add palette recents, keybindings editor, notifications, and output console
 - [x] 11. Publish real release artifacts with site-matching filenames
 - [x] 12. Finish public website and fix broken Download links
-- [ ] Finish public website; fix Download links (align release workflow output ↔ site hrefs, publish real artifacts)
+- [~] Finish public website; fix Download links (align release workflow output ↔ site hrefs, publish real artifacts)
 - [x] 9. Add activity bar and switchable side panels
 - [x] 10. Extend status bar and command palette
 - [x] 11. Add keyboard shortcuts editor
