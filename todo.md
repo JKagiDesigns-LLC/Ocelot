@@ -72,3 +72,10 @@ Done earlier today:
 - [x] Implement undo/redo stack per buffer with Ctrl+Z/Ctrl+Y keybindings
 - [ ] Add tests for new pure logic
 - [ ] Run pre-commit gate and commit/push
+
+## Ocelot VS Code parity: undo/redo + debug stub
+
+- [x] Implement undo/redo stack in Buffer with Ctrl+Z/Ctrl+Y bindings
+- [x] Add debug panel placeholder and run/debug command palette entries
+- [x] Add unit tests for undo/redo stack
+- [ ] Run pre-commit gate and commit/push

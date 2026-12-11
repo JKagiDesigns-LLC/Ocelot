@@ -157,6 +157,18 @@ impl VscodeKeymap {
                     context: None,
                     action: Action::Command("workbench.action.globalSearch".to_string()),
                 },
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 'z')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("undo".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 'y')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("redo".to_string()),
+                },
             ],
         }
     }

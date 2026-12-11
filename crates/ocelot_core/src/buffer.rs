@@ -46,6 +46,9 @@ pub struct TextEdit {
 pub struct Buffer {
     rope: Rope,
     version: u64,
+    undo_stack: Vec<Rope>,
+    redo_stack: Vec<Rope>,
+    max_undo_depth: usize,
 }
 
 impl Buffer {
@@ -53,7 +56,62 @@ impl Buffer {
     pub fn new(text: impl Into<String>) -> Self {
         let text = text.into();
         let rope = Rope::from_str(&text);
-        Self { rope, version: 1 }
+        Self {
+            rope,
+            version: 1,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            max_undo_depth: 200,
+        }
+    }
+
+    fn save_undo(&mut self) {
+        if self.undo_stack.len() >= self.max_undo_depth {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(self.rope.clone());
+        self.redo_stack.clear();
+    }
+
+    /// True if there is at least one undo state available.
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    /// True if there is at least one redo state available.
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    /// Undo the last mutation. Returns true on success.
+    pub fn undo(&mut self) -> bool {
+        if let Some(prev) = self.undo_stack.pop() {
+            self.redo_stack.push(self.rope.clone());
+            self.rope = prev;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Redo the last undone mutation. Returns true on success.
+    pub fn redo(&mut self) -> bool {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(self.rope.clone());
+            self.rope = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Replaces the entire buffer content and records the previous content as an undo state.
+    pub fn set_text(&mut self, text: String) {
+        if text == self.text() {
+            return;
+        }
+        self.save_undo();
+        self.rope = Rope::from_str(&text);
     }
 
     /// Total number of lines.
@@ -145,6 +203,7 @@ impl Buffer {
         let end = self.offset_of_position(edit.range.end);
         let start_char = self.rope.byte_to_char(start);
         let end_char = self.rope.byte_to_char(end);
+        self.save_undo();
         self.rope.remove(start_char..end_char);
         self.rope.insert(start_char, &edit.new_text);
         self.version = self.version.wrapping_add(1);
