@@ -247,7 +247,11 @@
 - [ ] Deploy jkd-ops to production and verify the new ingest endpoint returns 204
 - [ ] Send a real end-to-end event and confirm it lands in telemetry_events
 - [x] Ocelot: real settings UI with toggles for all settings (incl. telemetry opt-out)
-- [ ] Roadmap: real PTY-backed integrated terminal
-- [ ] Roadmap: fuzzy file finder (Ctrl+P)
-- [ ] Roadmap: workspace search with ripgrep backend
+- [x] Roadmap: real PTY-backed integrated terminal
+# done: 6e741d0 -- Ctrl+P rebound from showCommands to quickOpen (the finder had no
+# keyboard route at all); exponential fuzzy matcher replaced with a greedy linear one.
+- [x] Roadmap: fuzzy file finder (Ctrl+P)
+# done: 5935c4f + faf8b93 + 12f82ff -- rg --json backend, async worker with cancellation,
+# per-file grouping, error reporting, absolute result paths.
+- [x] Roadmap: workspace search with ripgrep backend
 - [~] BLOCKED (needs akmadmin): new role+credentials for ocelot, no reuse of old ones
