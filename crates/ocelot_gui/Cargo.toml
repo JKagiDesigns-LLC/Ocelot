@@ -10,7 +10,7 @@ rust-version.workspace = true
 eframe = { version = "0.30.0", features = ["default"] }
 egui = { version = "0.30.0", features = ["default"] }
 ocelot_ai = { version = "0.1.0", path = "../ocelot_ai" }
-ocelot_core = { version = "0.1.0", path = "../ocelot_core" }
+ocelot_core = { version = "0.1.0", path = "../ocelot_core", default-features = true }
 ocelot_extension_host = { version = "0.1.0", path = "../ocelot_extension_host" }
 ocelot_lsp = { version = "0.1.0", path = "../ocelot_lsp" }
 ocelot_debug = { version = "0.1.0", path = "../ocelot_debug" }

@@ -26,6 +26,8 @@ pub struct OcelotApp {
     macro_recorder: ocelot_core::macros::MacroRecorder,
     macro_register: char,
     macro_playback: Vec<ocelot_core::KeyChord>,
+    show_remote_dialog: bool,
+    remote_url_input: String,
     status: String,
     extension_host: ocelot_extension_host::ExtensionHost,
     ai_router: AiRouter,
@@ -269,6 +271,8 @@ impl OcelotApp {
             macro_recorder: ocelot_core::macros::MacroRecorder::new(),
             macro_register: 'a',
             macro_playback: Vec::new(),
+            show_remote_dialog: false,
+            remote_url_input: String::new(),
             status: "Ready".to_string(),
             extension_host: ocelot_extension_host::ExtensionHost::new(),
             ai_router: router,
@@ -809,10 +813,14 @@ impl OcelotApp {
                               self.load_file(&path);
                           }
                       }
-                      if ui.button("Open Folder").clicked() {
-                          self.tree_panel.open_folder();
-                          if let Some(root) = self.tree_panel.tree.root().map(|p| p.to_path_buf()) {
-                              self.workspace_root = Some(root);
+                        if ui.button("Open Remote").clicked() {
+                            self.show_remote_dialog = true;
+                            self.remote_url_input.clear();
+                        }
+                        if ui.button("Open Folder").clicked() {
+                            self.tree_panel.open_folder();
+                            if let Some(root) = self.tree_panel.tree.root().map(|p| p.to_path_buf()) {
+                                self.workspace_root = Some(root);
                               self.status = "Workspace opened".to_string();
                           }
                       }
@@ -999,6 +1007,10 @@ impl OcelotApp {
             egui::SidePanel::right("global_search").show_inside(ui, |ui| {
                 self.render_global_search(ui);
             });
+        }
+
+        if self.show_remote_dialog {
+            self.render_remote_dialog(ui);
         }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
@@ -2245,6 +2257,55 @@ impl OcelotApp {
                         }
                     }
                 });
+            });
+    }
+
+    fn render_remote_dialog(&mut self, ui: &mut egui::Ui) {
+        egui::Window::new("Open Remote File")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 120.0))
+            .show(ui.ctx(), |ui| {
+                ui.label("URL (https://... or sftp://user@host/path):");
+                let response = ui.text_edit_singleline(&mut self.remote_url_input);
+                let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Open").clicked() || response.lost_focus() && enter_pressed {
+                    if let Ok(url) = ocelot_core::remote::RemoteUrl::parse(&self.remote_url_input) {
+                        match ocelot_core::remote::fetch_remote(&url) {
+                            Ok(text) => {
+                                let buf = ocelot_core::Buffer::new(&text);
+                                let name = url.display_name();
+                                let path = std::path::PathBuf::from(&name);
+                                if let Some(idx) =
+                                    self.open_files.iter().position(|(p, _)| p == &path)
+                                {
+                                    self.open_files[idx].1 = buf;
+                                } else {
+                                    self.open_files.push((path, buf));
+                                    self.panes[self.active_pane].tab_index =
+                                        self.open_files.len() - 1;
+                                }
+                                self.sync_active_tab();
+                                self.buffer = self.open_files
+                                    [self.panes[self.active_pane].tab_index]
+                                    .1
+                                    .clone();
+                                self.status = format!("Opened {name}");
+                            }
+                            Err(e) => {
+                                self.status = format!("Remote error: {e}");
+                            }
+                        }
+                    } else {
+                        self.status = "Invalid remote URL".to_string();
+                    }
+                    self.show_remote_dialog = false;
+                    self.remote_url_input.clear();
+                }
+                if ui.button("Cancel").clicked() {
+                    self.show_remote_dialog = false;
+                    self.remote_url_input.clear();
+                }
             });
     }
 

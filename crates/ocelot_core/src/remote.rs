@@ -43,6 +43,7 @@ impl std::error::Error for RemoteError {}
 
 impl RemoteUrl {
     /// Parse a remote URL string into a typed representation.
+    /// For SFTP, the host part may include `user@host`.
     pub fn parse(url: &str) -> Result<Self, RemoteError> {
         let (protocol, rest) = url
             .split_once("://")
@@ -67,6 +68,19 @@ impl RemoteUrl {
         })
     }
 
+    /// Extract `user` from `user@host` SFTP URLs, if present.
+    pub fn username(&self) -> Option<String> {
+        self.host.split_once('@').map(|(u, _)| u.to_string())
+    }
+
+    /// Hostname without the optional username prefix.
+    pub fn hostname(&self) -> String {
+        self.host
+            .split_once('@')
+            .map(|(_, h)| h.to_string())
+            .unwrap_or_else(|| self.host.clone())
+    }
+
     /// Build a display name for tabs.
     pub fn display_name(&self) -> String {
         let name = PathBuf::from(&self.path)
@@ -86,14 +100,66 @@ impl RemoteUrl {
 }
 
 /// Fetch the contents of a remote file.
-/// HTTP/HTTPS uses reqwest; SFTP returns a stub error.
+/// HTTP/HTTPS uses reqwest; SFTP uses libssh2 when the `ssh2` feature is enabled.
 pub fn fetch_remote(url: &RemoteUrl) -> Result<String, RemoteError> {
     match url.protocol {
         RemoteProtocol::Http | RemoteProtocol::Https => fetch_http(url),
-        RemoteProtocol::Sftp => Err(RemoteError::UnsupportedProtocol(
-            "SFTP requires libssh2; stub implementation".to_string(),
-        )),
+        RemoteProtocol::Sftp => {
+            #[cfg(feature = "ssh2")]
+            {
+                fetch_sftp(url)
+            }
+            #[cfg(not(feature = "ssh2"))]
+            {
+                Err(RemoteError::UnsupportedProtocol(
+                    "SFTP requires the ssh2 feature (libssh2)".to_string(),
+                ))
+            }
+        }
     }
+}
+
+#[cfg(feature = "ssh2")]
+fn fetch_sftp(url: &RemoteUrl) -> Result<String, RemoteError> {
+    use std::net::TcpStream;
+
+    let username = url.username().unwrap_or_else(|| {
+        std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "root".to_string())
+    });
+    let hostname = url.hostname();
+    let port = 22;
+    let tcp = TcpStream::connect(format!("{}:{}", hostname, port))
+        .map_err(|e| RemoteError::FetchFailed(format!("tcp connect: {e}")))?;
+    let mut sess =
+        ssh2::Session::new().map_err(|e| RemoteError::FetchFailed(format!("ssh session: {e}")))?;
+    sess.set_tcp_stream(tcp);
+    sess.handshake()
+        .map_err(|e| RemoteError::FetchFailed(format!("ssh handshake: {e}")))?;
+    if let Ok(key_path) = std::env::var("SSH_PRIVATE_KEY") {
+        let key = std::fs::read_to_string(key_path)
+            .map_err(|e| RemoteError::FetchFailed(format!("read key: {e}")))?;
+        sess.userauth_pubkey_memory(&username, None, &key, None)
+            .map_err(|e| RemoteError::FetchFailed(format!("key auth: {e}")))?;
+    } else if let Ok(pass) = std::env::var("SSH_PASSWORD") {
+        sess.userauth_password(&username, &pass)
+            .map_err(|e| RemoteError::FetchFailed(format!("password auth: {e}")))?;
+    } else {
+        sess.userauth_agent(&username)
+            .map_err(|e| RemoteError::FetchFailed(format!("agent auth: {e}")))?;
+    }
+    let sftp = sess
+        .sftp()
+        .map_err(|e| RemoteError::FetchFailed(format!("sftp: {e}")))?;
+    let mut file = sftp
+        .open(PathBuf::from(&url.path))
+        .map_err(|e| RemoteError::FetchFailed(format!("open: {e}")))?;
+    let mut content = String::new();
+    use std::io::Read;
+    file.read_to_string(&mut content)
+        .map_err(|e| RemoteError::FetchFailed(format!("read: {e}")))?;
+    Ok(content)
 }
 
 fn fetch_http(url: &RemoteUrl) -> Result<String, RemoteError> {
@@ -149,5 +215,13 @@ mod tests {
     fn display_name_uses_last_path_segment() {
         let url = RemoteUrl::parse("https://example.com/foo/bar.txt").unwrap();
         assert_eq!(url.display_name(), "https://example.com/bar.txt");
+    }
+
+    #[test]
+    fn parses_sftp_username_and_host() {
+        let url = RemoteUrl::parse("sftp://alice@server/home/alice/main.rs").unwrap();
+        assert_eq!(url.username(), Some("alice".to_string()));
+        assert_eq!(url.hostname(), "server");
+        assert_eq!(url.path, "/home/alice/main.rs");
     }
 }
