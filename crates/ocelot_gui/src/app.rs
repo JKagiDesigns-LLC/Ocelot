@@ -665,11 +665,14 @@ impl OcelotApp {
             }
             self.status = format!("Opened {}", path.display());
             if let Some(root) = self.workspace_root.clone() {
-                let lang_id = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_string();
+                let lang_id = ocelot_core::syntax::language_for_path(path)
+                    .map(|l| l.to_string())
+                    .or_else(|| {
+                        path.extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.to_string())
+                    })
+                    .unwrap_or_default();
                 self.lsp_worker
                     .did_open(root.clone(), path.to_path_buf(), lang_id, text);
                 self.lsp_worker.code_lens(root, path.to_path_buf());
@@ -706,10 +709,6 @@ impl OcelotApp {
     }
 
     fn request_highlight(&mut self, path: std::path::PathBuf) {
-        self.ensure_highlight_worker();
-        if self.highlight_pending.contains(&path) {
-            return;
-        }
         let Some(text) = self
             .open_files
             .iter()
@@ -718,8 +717,16 @@ impl OcelotApp {
         else {
             return;
         };
+        self.request_highlight_for(path, &text);
+    }
+
+    fn request_highlight_for(&mut self, path: std::path::PathBuf, text: &str) {
+        self.ensure_highlight_worker();
+        if self.highlight_pending.contains(&path) {
+            return;
+        }
         if let Some(tx) = self.highlight_job_sender.as_ref() {
-            if tx.send((path.clone(), text)).is_ok() {
+            if tx.send((path.clone(), text.to_string())).is_ok() {
                 self.highlight_pending.insert(path);
             }
         }
@@ -2625,8 +2632,11 @@ impl OcelotApp {
                     self.open_files.push((local_path.clone(), buf));
                     self.panes[self.active_pane].tab_index = self.open_files.len() - 1;
                 }
+                self.highlight_cache.remove(&local_path);
+                self.highlight_pending.remove(&local_path);
                 self.remote_open_paths
-                    .insert(local_path, remote_path.to_string());
+                    .insert(local_path.clone(), remote_path.to_string());
+                self.request_highlight_for(local_path, &text);
                 self.sync_active_tab();
                 self.buffer = self.open_files[self.panes[self.active_pane].tab_index]
                     .1
@@ -3604,11 +3614,19 @@ impl OcelotApp {
                     .as_ref()
                     .map(|s| s.current_branch.as_str())
                     .unwrap_or("no repo");
-                let lang = self
-                    .file_path
-                    .as_ref()
-                    .and_then(|p| p.extension())
-                    .and_then(|e| e.to_str())
+                let active_path = self
+                    .open_files
+                    .get(self.panes[self.active_pane].tab_index)
+                    .map(|(p, _)| p.clone());
+                let lang = active_path
+                    .as_deref()
+                    .and_then(ocelot_core::syntax::language_for_path)
+                    .or_else(|| {
+                        active_path
+                            .as_ref()
+                            .and_then(|p| p.extension())
+                            .and_then(|e| e.to_str())
+                    })
                     .unwrap_or("txt");
                 ui.label(format!(
                     "{} | {} | {} lines | {} | {:?}",

@@ -289,6 +289,6 @@ Done earlier today:
 - [x] Large-file performance: virtualized rendering + async highlighting
 - [x] E2E headless screenshot tests in CI
 - [x] Breakpoints/watch UI wired to DAP adapter
-- [~] Full remote workspace: browsable SFTP tree with save-back
-- [ ] Tree-sitter grammar packs + language detection
+- [x] Full remote workspace: browsable SFTP tree with save-back
+- [~] Tree-sitter grammar packs + language detection
 - [ ] Auto-updater + crash reporting via telemetry

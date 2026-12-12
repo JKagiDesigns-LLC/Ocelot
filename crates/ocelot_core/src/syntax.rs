@@ -26,14 +26,31 @@ pub struct HighlightSpan {
     pub kind: HighlightKind,
 }
 
-/// Detects the language from a file name extension.
+/// Detects the language from a file name and extension.
 pub fn language_for_path(path: &std::path::Path) -> Option<&'static str> {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("rs") => Some("rust"),
-        Some("js") | Some("mjs") | Some("cjs") => Some("javascript"),
-        Some("ts") => Some("typescript"),
-        Some("tsx") => Some("tsx"),
-        Some("py") => Some("python"),
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        let lower = name.to_lowercase();
+        if lower == "makefile" || lower == "gnumakefile" {
+            return None; // no bundled make grammar
+        }
+        if lower == "dockerfile" || lower.starts_with("dockerfile.") {
+            return Some("bash");
+        }
+    }
+    let ext = path.extension().and_then(|e| e.to_str())?;
+    match ext {
+        "rs" => Some("rust"),
+        "js" | "mjs" | "cjs" | "jsx" => Some("javascript"),
+        "ts" => Some("typescript"),
+        "tsx" => Some("tsx"),
+        "py" | "pyi" => Some("python"),
+        "go" => Some("go"),
+        "c" | "h" => Some("c"),
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some("cpp"),
+        "json" => Some("json"),
+        "sh" | "bash" | "zsh" => Some("bash"),
+        "html" | "htm" => Some("html"),
+        "css" => Some("css"),
         _ => None,
     }
 }
@@ -63,6 +80,34 @@ impl Highlighter {
             "python" => (
                 tree_sitter_python::LANGUAGE.into(),
                 tree_sitter_python::HIGHLIGHTS_QUERY,
+            ),
+            "go" => (
+                tree_sitter_go::LANGUAGE.into(),
+                tree_sitter_go::HIGHLIGHTS_QUERY,
+            ),
+            "c" => (
+                tree_sitter_c::LANGUAGE.into(),
+                tree_sitter_c::HIGHLIGHT_QUERY,
+            ),
+            "cpp" => (
+                tree_sitter_cpp::LANGUAGE.into(),
+                tree_sitter_cpp::HIGHLIGHT_QUERY,
+            ),
+            "json" => (
+                tree_sitter_json::LANGUAGE.into(),
+                tree_sitter_json::HIGHLIGHTS_QUERY,
+            ),
+            "bash" => (
+                tree_sitter_bash::LANGUAGE.into(),
+                tree_sitter_bash::HIGHLIGHT_QUERY,
+            ),
+            "html" => (
+                tree_sitter_html::LANGUAGE.into(),
+                tree_sitter_html::HIGHLIGHTS_QUERY,
+            ),
+            "css" => (
+                tree_sitter_css::LANGUAGE.into(),
+                tree_sitter_css::HIGHLIGHTS_QUERY,
             ),
             _ => return None,
         };
@@ -148,6 +193,53 @@ mod tests {
         let spans = h.highlight("// hello\nfn main() {}");
         let comment = spans.iter().find(|s| s.kind == HighlightKind::Comment);
         assert!(comment.is_some());
+    }
+
+    #[test]
+    fn detects_go_c_cpp_json_bash_html_css() {
+        for (name, lang) in [
+            ("main.go", "go"),
+            ("lib.c", "c"),
+            ("lib.h", "c"),
+            ("app.cpp", "cpp"),
+            ("app.hpp", "cpp"),
+            ("data.json", "json"),
+            ("run.sh", "bash"),
+            ("index.html", "html"),
+            ("style.css", "css"),
+        ] {
+            assert_eq!(
+                language_for_path(Path::new(name)),
+                Some(lang),
+                "failed for {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_dockerfile_as_bash() {
+        assert_eq!(language_for_path(Path::new("Dockerfile")), Some("bash"));
+    }
+
+    #[test]
+    fn every_detected_language_has_a_highlighter() {
+        for name in [
+            "main.rs", "a.js", "a.ts", "a.tsx", "a.py", "a.go", "a.c", "a.cpp", "a.json", "a.sh",
+            "a.html", "a.css",
+        ] {
+            let lang = language_for_path(Path::new(name)).expect("language");
+            assert!(
+                Highlighter::for_language(lang).is_some(),
+                "no highlighter for {lang} ({name})"
+            );
+        }
+    }
+
+    #[test]
+    fn go_highlights_comments() {
+        let h = Highlighter::for_language("go").expect("go highlighter");
+        let spans = h.highlight("// hello\npackage main\n");
+        assert!(spans.iter().any(|s| s.kind == HighlightKind::Comment));
     }
 
     #[test]
