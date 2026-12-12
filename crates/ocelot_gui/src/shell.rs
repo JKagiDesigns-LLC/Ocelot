@@ -76,4 +76,31 @@ impl HeadlessContext {
             });
         });
     }
+
+    /// Tessellate the app UI into clipped primitives for deterministic testing.
+    ///
+    /// This avoids needing a GPU or window, while still exercising the full
+    /// egui layout pipeline. The returned primitives can be hashed or inspected
+    /// for expected widgets/text in screenshot-style E2E tests.
+    pub fn tessellate(
+        &self,
+        app: &mut OcelotApp,
+        width: f32,
+        height: f32,
+    ) -> Vec<egui::ClippedPrimitive> {
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        };
+        let full_output = self.ctx.run(raw_input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.ui(ui);
+            });
+        });
+        self.ctx
+            .tessellate(full_output.shapes, full_output.pixels_per_point)
+    }
 }

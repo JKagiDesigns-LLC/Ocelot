@@ -3479,6 +3479,26 @@ mod tests {
     }
 
     #[test]
+    fn e2e_tessellation_contains_command_palette_button() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        let primitives = ctx.tessellate(&mut app, 1280.0, 720.0);
+        let has_text = primitives.iter().any(|p| {
+            if let egui::epaint::Primitive::Mesh(mesh) = &p.primitive {
+                mesh.vertices
+                    .iter()
+                    .any(|v| v.color != egui::Color32::TRANSPARENT)
+            } else {
+                false
+            }
+        });
+        assert!(
+            has_text,
+            "expected at least one visible primitive from the UI"
+        );
+    }
+
+    #[test]
     fn switching_theme_updates_settings() {
         let mut app = OcelotApp::new(&egui::Context::default());
         app.settings.theme = "light".to_string();

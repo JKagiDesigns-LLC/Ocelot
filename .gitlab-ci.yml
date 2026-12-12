@@ -36,6 +36,19 @@ test:
   script:
     - cargo test --all-targets
 
+e2e-screenshot:
+  stage: test
+  image: rust:1-bookworm
+  needs: [format, lint]
+  variables:
+    # Avoid trying to open a real display/window in headless CI.
+    WINIT_UNIX_BACKEND: "wayland"
+    WAYLAND_DISPLAY: ""
+  script:
+    - cargo test -p ocelot_gui app::tests::e2e_tessellation_contains_command_palette_button -- --nocapture
+    - cargo test -p ocelot_gui app::tests::headless_ui_does_not_panic -- --nocapture
+  allow_failure: true
+
 security:
   stage: test
   image: rust:1-bookworm
