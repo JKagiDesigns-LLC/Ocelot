@@ -287,8 +287,8 @@ Done earlier today:
 - [x] Wire extension contributions end-to-end (command palette, activation events, themes, keybindings)
 - [x] Editor diff view with hunk stage/unstage from SCM panel
 - [x] Large-file performance: virtualized rendering + async highlighting
-- [ ] E2E headless screenshot tests in CI
-- [ ] Breakpoints/watch UI wired to DAP adapter
+- [x] E2E headless screenshot tests in CI
+- [~] Breakpoints/watch UI wired to DAP adapter
 - [ ] Full remote workspace: browsable SFTP tree with save-back
 - [ ] Tree-sitter grammar packs + language detection
 - [ ] Auto-updater + crash reporting via telemetry

@@ -81,6 +81,12 @@ pub struct OcelotApp {
     debug_config: String,
     debug_running: bool,
     debug_status: String,
+    debug_client: Option<std::sync::Arc<tokio::sync::Mutex<ocelot_debug::DebugAdapterClient>>>,
+    debug_event_receiver: Option<std::sync::mpsc::Receiver<ocelot_debug::DebugMessage>>,
+    debug_call_stack: Vec<String>,
+    debug_variables: Vec<String>,
+    debug_watch_expressions: Vec<String>,
+    debug_watch_results: std::collections::HashMap<String, String>,
     breakpoints:
         std::collections::HashMap<std::path::PathBuf, Vec<ocelot_debug::message::Breakpoint>>,
     hover_text: Option<String>,
@@ -337,6 +343,12 @@ impl OcelotApp {
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
+            debug_client: None,
+            debug_event_receiver: None,
+            debug_call_stack: Vec::new(),
+            debug_variables: Vec::new(),
+            debug_watch_expressions: Vec::new(),
+            debug_watch_results: std::collections::HashMap::new(),
             breakpoints: std::collections::HashMap::new(),
             hover_text: None,
             completion_items: Vec::new(),
@@ -735,6 +747,7 @@ impl OcelotApp {
         }
 
         self.poll_highlight_results();
+        self.poll_debug_events();
 
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
@@ -2985,27 +2998,55 @@ impl OcelotApp {
         self.debug_running = true;
         self.debug_status = format!("Starting: {}", config.program);
         self.status = self.debug_status.clone();
+        self.debug_call_stack.clear();
+        self.debug_variables.clear();
         let breakpoints: Vec<ocelot_debug::message::Breakpoint> =
             self.breakpoints.values().flatten().cloned().collect();
+        let (event_tx, event_rx) = std::sync::mpsc::channel::<ocelot_debug::DebugMessage>();
+        self.debug_event_receiver = Some(event_rx);
         let runtime = tokio::runtime::Handle::try_current()
             .unwrap_or_else(|_| tokio::runtime::Runtime::new().unwrap().handle().clone());
         runtime.spawn(async move {
             match ocelot_debug::DebugAdapterClient::launch(&adapter).await {
-                Ok(mut client) => match client.initialize().await {
-                    Ok(_) => {
-                        if let Err(e) = client.launch_request(&config).await {
+                Ok(client) => {
+                    let client = std::sync::Arc::new(tokio::sync::Mutex::new(client));
+                    {
+                        let mut c = client.lock().await;
+                        if let Err(e) = c.initialize().await {
+                            eprintln!("DAP initialize failed: {e}");
+                            return;
+                        }
+                        if let Err(e) = c.launch_request(&config).await {
                             eprintln!("DAP launch request failed: {e}");
                             return;
                         }
                         for bp in &breakpoints {
-                            let _ = client.set_breakpoints(&bp.source, &[bp.line]).await;
+                            let _ = c.set_breakpoints(&bp.source, &[bp.line]).await;
                         }
-                        let _ = client.configuration_done().await;
-                        // Keep adapter alive; in a real implementation, listen for events.
-                        let _ = client.stop().await;
+                        let _ = c.configuration_done().await;
                     }
-                    Err(e) => eprintln!("DAP initialize failed: {e}"),
-                },
+                    let worker_client = client.clone();
+                    tokio::spawn(async move {
+                        loop {
+                            let msg = {
+                                let mut c = worker_client.lock().await;
+                                c.poll_message().await
+                            };
+                            match msg {
+                                Ok(Some(m)) => {
+                                    if event_tx.send(m).is_err() {
+                                        break;
+                                    }
+                                }
+                                Ok(None) => break,
+                                Err(e) => {
+                                    eprintln!("DAP poll error: {e}");
+                                    break;
+                                }
+                            }
+                        }
+                    });
+                }
                 Err(e) => eprintln!("DAP launch failed: {e}"),
             }
         });
@@ -3015,6 +3056,50 @@ impl OcelotApp {
         self.debug_running = false;
         self.debug_status = "Debugging stopped".to_string();
         self.status = self.debug_status.clone();
+        self.debug_event_receiver = None;
+        self.debug_client = None;
+    }
+
+    fn poll_debug_events(&mut self) {
+        let Some(rx) = self.debug_event_receiver.as_ref() else {
+            return;
+        };
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                ocelot_debug::DebugMessage::Event(ev) => {
+                    self.debug_status = format!("Event: {}", ev.event);
+                    if ev.event == "stopped" {
+                        if let Some(body) = ev.body {
+                            if let Some(desc) = body.get("description").and_then(|d| d.as_str()) {
+                                self.debug_status = format!("Stopped: {desc}");
+                            }
+                            if let Some(frames) = body.get("stackTrace").and_then(|v| v.as_array())
+                            {
+                                self.debug_call_stack = frames
+                                    .iter()
+                                    .filter_map(|f| {
+                                        f.get("name")
+                                            .and_then(|n| n.as_str())
+                                            .map(|s| s.to_string())
+                                    })
+                                    .collect();
+                            }
+                            if let Some(vars) = body.get("variables").and_then(|v| v.as_array()) {
+                                self.debug_variables = vars
+                                    .iter()
+                                    .filter_map(|v| {
+                                        v.get("name")
+                                            .and_then(|n| n.as_str())
+                                            .map(|s| s.to_string())
+                                    })
+                                    .collect();
+                            }
+                        }
+                    }
+                }
+                ocelot_debug::DebugMessage::Response(_) => {}
+            }
+        }
     }
 
     #[allow(dead_code)]
@@ -3063,6 +3148,75 @@ impl OcelotApp {
                     ui.separator();
                     ui.label("Debug console:");
                     ui.monospace(&self.debug_status);
+
+                    ui.separator();
+                    ui.label("Breakpoints");
+                    egui::ScrollArea::vertical()
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for (path, bps) in &self.breakpoints {
+                                for bp in bps {
+                                    ui.horizontal(|ui| {
+                                        ui.monospace(format!("{}", bp.line));
+                                        ui.label(path.display().to_string());
+                                    });
+                                }
+                            }
+                        });
+
+                    ui.separator();
+                    ui.label("Call Stack");
+                    egui::ScrollArea::vertical()
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for frame in &self.debug_call_stack {
+                                ui.label(frame);
+                            }
+                        });
+
+                    ui.separator();
+                    ui.label("Variables");
+                    egui::ScrollArea::vertical()
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for var in &self.debug_variables {
+                                ui.label(var);
+                            }
+                        });
+
+                    ui.separator();
+                    ui.label("Watch");
+                    let mut to_remove = None;
+                    for expr in &self.debug_watch_expressions {
+                        let result = self
+                            .debug_watch_results
+                            .get(expr)
+                            .cloned()
+                            .unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            ui.monospace(expr);
+                            ui.label(&result);
+                            if ui.button("×").clicked() {
+                                to_remove = Some(expr.clone());
+                            }
+                        });
+                    }
+                    if let Some(expr) = to_remove {
+                        self.debug_watch_expressions.retain(|e| e != &expr);
+                        self.debug_watch_results.remove(&expr);
+                    }
+                    ui.horizontal(|ui| {
+                        let mut new_expr = String::new();
+                        let response = ui.text_edit_singleline(&mut new_expr);
+                        if response.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            && !new_expr.is_empty()
+                        {
+                            self.debug_watch_expressions.push(new_expr.clone());
+                            self.debug_watch_results
+                                .insert(new_expr, "pending".to_string());
+                        }
+                    });
                 });
             });
     }

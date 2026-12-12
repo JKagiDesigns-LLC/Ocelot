@@ -4,6 +4,13 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
 use tokio::process::{Child, Command};
 
+/// A single raw DAP message read from the adapter (event or response).
+#[derive(Clone, Debug)]
+pub enum DebugMessage {
+    Event(crate::message::DebugEvent),
+    Response(crate::message::DebugResponse),
+}
+
 /// Errors from the debug adapter client.
 #[derive(Debug, thiserror::Error)]
 pub enum DebugAdapterError {
@@ -136,6 +143,46 @@ impl DebugAdapterClient {
         &mut self,
     ) -> Result<crate::message::DebugResponse, DebugAdapterError> {
         self.request("configurationDone", None).await
+    }
+
+    /// Poll for the next event or response emitted by the adapter.
+    ///
+    /// This reads async from stdout and returns `None` when the adapter exits.
+    pub async fn poll_message(&mut self) -> Result<Option<DebugMessage>, DebugAdapterError> {
+        let mut content_length = None;
+        loop {
+            let mut line = String::new();
+            let bytes_read = self.reader.read_line(&mut line).await?;
+            if bytes_read == 0 {
+                return Ok(None);
+            }
+            if line == "\r\n" || line == "\n" {
+                if content_length.is_some() {
+                    break;
+                }
+                continue;
+            }
+            if let Some(len) = line.strip_prefix("Content-Length: ") {
+                content_length = Some(len.trim().parse::<usize>().map_err(|e| {
+                    DebugAdapterError::Server(format!("invalid Content-Length: {e}"))
+                })?);
+            }
+        }
+        let len = content_length.ok_or_else(|| {
+            DebugAdapterError::Server("missing Content-Length header".to_string())
+        })?;
+        let mut buf = vec![0u8; len];
+        self.reader.read_exact(&mut buf).await?;
+
+        if buf.first().copied().unwrap_or(0) == b'{' {
+            let value: serde_json::Value = serde_json::from_slice(&buf)?;
+            if value.get("type").and_then(|t| t.as_str()) == Some("event") {
+                let event: crate::message::DebugEvent = serde_json::from_slice(&buf)?;
+                return Ok(Some(DebugMessage::Event(event)));
+            }
+        }
+        let resp: crate::message::DebugResponse = serde_json::from_slice(&buf)?;
+        Ok(Some(DebugMessage::Response(resp)))
     }
 
     /// Terminate the adapter process.

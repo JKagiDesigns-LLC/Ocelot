@@ -3,5 +3,5 @@
 pub mod client;
 pub mod message;
 
-pub use client::{DebugAdapterClient, DebugAdapterError};
+pub use client::{DebugAdapterClient, DebugAdapterError, DebugMessage};
 pub use message::{DebugEvent, DebugRequest, DebugResponse};
