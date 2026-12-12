@@ -195,7 +195,29 @@ gitlab-release:
         exit 1
       fi
 
+      # A release cannot simply be re-created: `create` 409s once the tag has one,
+      # which is the normal case for the rolling `continuous` tag, since every push
+      # to the default branch republishes it. `release-cli update` is not an option
+      # either -- it accepts no --assets-link flag at all (verified against 0.24.0),
+      # so updating would leave the previous build's asset links in place and the
+      # download would silently serve a stale binary.
+      #
+      # Deleting first is therefore the only path that guarantees this release's
+      # asset links are the ones just built. Recreating also drops the old tag ref,
+      # so the tag is re-pointed at the current commit.
+      #
+      # A 404 here means "no release yet", which is the first run and is fine; any
+      # other failure is real and must not be swallowed.
       echo "publishing release ${TAG}"
+      delete_response=$(curl -s -o /dev/null -w '%{http_code}' \
+        -X DELETE --max-time 30 \
+        --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases/${TAG}")
+      case "$delete_response" in
+        204|404) ;;
+        *) echo "ERROR: could not remove the previous release (HTTP ${delete_response})" >&2; exit 1 ;;
+      esac
+
       release-cli create \
         --name "$NAME" \
         --tag-name "$TAG" \
