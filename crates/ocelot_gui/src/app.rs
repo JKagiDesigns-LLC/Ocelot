@@ -3,9 +3,8 @@
 use eframe::egui;
 use ocelot_ai::{AiProviderKind, AiRouter, CompletionRequest};
 use ocelot_core::{
-    cursor::CursorSet, highlight_text_for_path, theme::Color, Action, Buffer, EditorSettings,
-    InputMode, KeyBinding, KeyChord, KeyCode, Keymap, Position, Range, TextEdit, ThemeRegistry,
-    VimKeymap, VscodeKeymap,
+    cursor::CursorSet, theme::Color, Action, Buffer, EditorSettings, InputMode, KeyBinding,
+    KeyChord, KeyCode, Keymap, Position, Range, TextEdit, ThemeRegistry, VimKeymap, VscodeKeymap,
 };
 use ocelot_extension_host::Registry;
 use regex::RegexBuilder;
@@ -124,6 +123,12 @@ pub struct OcelotApp {
     show_file_finder: bool,
     file_finder_filter: String,
     file_finder_results: Vec<(std::path::PathBuf, i64)>,
+    // Async highlight cache
+    highlight_cache: std::collections::HashMap<std::path::PathBuf, Vec<ocelot_core::HighlightSpan>>,
+    highlight_pending: std::collections::HashSet<std::path::PathBuf>,
+    highlight_job_sender: Option<std::sync::mpsc::Sender<(std::path::PathBuf, String)>>,
+    highlight_result_receiver:
+        Option<std::sync::mpsc::Receiver<(std::path::PathBuf, Vec<ocelot_core::HighlightSpan>)>>,
 }
 
 /// Direction for split editor panes.
@@ -363,6 +368,10 @@ impl OcelotApp {
             show_file_finder: false,
             file_finder_filter: String::new(),
             file_finder_results: Vec::new(),
+            highlight_cache: std::collections::HashMap::new(),
+            highlight_pending: std::collections::HashSet::new(),
+            highlight_job_sender: None,
+            highlight_result_receiver: None,
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -645,6 +654,9 @@ impl OcelotApp {
                     .did_open(root.clone(), path.to_path_buf(), lang_id, text);
                 self.lsp_worker.code_lens(root, path.to_path_buf());
             }
+            self.highlight_cache.remove(path);
+            self.highlight_pending.remove(path);
+            self.request_highlight(path.to_path_buf());
         } else {
             self.status = "Failed to read file".to_string();
         }
@@ -652,6 +664,55 @@ impl OcelotApp {
 
     pub fn extension_host(&self) -> &ocelot_extension_host::ExtensionHost {
         &self.extension_host
+    }
+
+    fn ensure_highlight_worker(&mut self) {
+        if self.highlight_job_sender.is_some() {
+            return;
+        }
+        let (job_tx, job_rx) = std::sync::mpsc::channel::<(std::path::PathBuf, String)>();
+        let (result_tx, result_rx) =
+            std::sync::mpsc::channel::<(std::path::PathBuf, Vec<ocelot_core::HighlightSpan>)>();
+        self.highlight_job_sender = Some(job_tx);
+        self.highlight_result_receiver = Some(result_rx);
+        std::thread::spawn(move || {
+            while let Ok((path, text)) = job_rx.recv() {
+                let spans = ocelot_core::highlight_text_for_path(&path, &text);
+                if result_tx.send((path, spans)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn request_highlight(&mut self, path: std::path::PathBuf) {
+        self.ensure_highlight_worker();
+        if self.highlight_pending.contains(&path) {
+            return;
+        }
+        let Some(text) = self
+            .open_files
+            .iter()
+            .find(|(p, _)| p == &path)
+            .map(|(_, b)| b.text())
+        else {
+            return;
+        };
+        if let Some(tx) = self.highlight_job_sender.as_ref() {
+            if tx.send((path.clone(), text)).is_ok() {
+                self.highlight_pending.insert(path);
+            }
+        }
+    }
+
+    fn poll_highlight_results(&mut self) {
+        let Some(rx) = self.highlight_result_receiver.as_ref() else {
+            return;
+        };
+        while let Ok((path, spans)) = rx.try_recv() {
+            self.highlight_cache.insert(path.clone(), spans);
+            self.highlight_pending.remove(&path);
+        }
     }
 
     /// Render the full application UI inside an egui context.
@@ -672,6 +733,8 @@ impl OcelotApp {
                 self.status = format!("AI completion ready ({} chars)", self.ai_suggestion.len());
             }
         }
+
+        self.poll_highlight_results();
 
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
@@ -1241,9 +1304,13 @@ impl OcelotApp {
                 }
                 if text.len() != prev_len || output.response.changed() {
                     let new_buffer = Buffer::new(text);
-                    if let Some((_, b)) = self.open_files.get_mut(self.panes[pane_index].tab_index)
+                    if let Some((path, b)) =
+                        self.open_files.get_mut(self.panes[pane_index].tab_index)
                     {
+                        let path = path.clone();
                         *b = new_buffer.clone();
+                        self.highlight_cache.remove(&path);
+                        self.request_highlight(path);
                     }
                     if pane_index == self.active_pane {
                         self.buffer = new_buffer.clone();
@@ -2075,7 +2142,8 @@ impl OcelotApp {
         let spans = self
             .file_path
             .as_ref()
-            .map(|path| highlight_text_for_path(path, text))
+            .and_then(|path| self.highlight_cache.get(path))
+            .cloned()
             .unwrap_or_default();
 
         let mut bracket_overrides: std::collections::HashMap<usize, egui::Color32> =

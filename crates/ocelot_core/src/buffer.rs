@@ -225,6 +225,17 @@ impl Buffer {
             .to_string()
     }
 
+    /// Get a contiguous range of lines joined by newline.
+    ///
+    /// # Panics
+    /// Panics if `start` or `end` are out of bounds.
+    pub fn lines(&self, start: usize, end: usize) -> String {
+        (start..end)
+            .map(|i| self.rope.line(i).to_string())
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
     /// Convert a (line, column) position to a byte offset.
     ///
     /// Columns are counted in UTF-8 code units to keep the API simple and

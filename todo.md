@@ -285,8 +285,8 @@ Done earlier today:
 ## Ocelot follow-up feature batch
 
 - [x] Wire extension contributions end-to-end (command palette, activation events, themes, keybindings)
-- [~] Editor diff view with hunk stage/unstage from SCM panel
-- [ ] Large-file performance: virtualized rendering + async highlighting
+- [x] Editor diff view with hunk stage/unstage from SCM panel
+- [~] Large-file performance: virtualized rendering + async highlighting
 - [ ] E2E headless screenshot tests in CI
 - [ ] Breakpoints/watch UI wired to DAP adapter
 - [ ] Full remote workspace: browsable SFTP tree with save-back
