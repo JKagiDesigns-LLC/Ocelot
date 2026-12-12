@@ -213,8 +213,12 @@ gitlab-release:
         -X DELETE --max-time 30 \
         --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
         "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases/${TAG}")
+      # 200 and 204 are both "deleted" -- this GitLab returns 200 where the docs
+      # say 204, and a guard that only accepted 204 failed the job on a delete
+      # that had in fact succeeded. 404 means no release yet, which is the first
+      # run. Anything else is a real failure and must not be swallowed.
       case "$delete_response" in
-        204|404) ;;
+        200|204|404) ;;
         *) echo "ERROR: could not remove the previous release (HTTP ${delete_response})" >&2; exit 1 ;;
       esac
 
