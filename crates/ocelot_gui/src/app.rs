@@ -891,10 +891,15 @@ impl OcelotApp {
                     }
                 });
                 ui.menu_button("Preferences", |ui| {
-                    let mut theme_ids: Vec<String> =
-                        self.theme_registry.ids().into_iter().cloned().collect();
-                    theme_ids.sort();
-                    for id in &theme_ids {
+                      let mut theme_ids: Vec<String> =
+                          self.theme_registry.ids().into_iter().cloned().collect();
+                      for theme in &self.contributed_themes {
+                          if !theme_ids.contains(&theme.id) {
+                              theme_ids.push(theme.id.clone());
+                          }
+                      }
+                      theme_ids.sort();
+                      for id in &theme_ids {
                         let selected = self.settings.theme == *id;
                         if ui
                             .selectable_label(selected, format!("Theme: {id}"))
@@ -1721,7 +1726,19 @@ impl OcelotApp {
                             self.macro_playback = chords.into_iter().rev().collect();
                         }
                     }
-                    _ => {}
+                    _ => {
+                        let found = self
+                            .contributed_commands
+                            .iter()
+                            .find(|c| c.command == cmd)
+                            .cloned();
+                        if let Some(command) = found {
+                            self.status = format!("Activated command: {}", command.command);
+                            self.activate_extension_for_command(&command.command);
+                        } else {
+                            self.status = format!("Unknown command: {cmd}");
+                        }
+                    }
                 }
             }
         }
@@ -1787,34 +1804,91 @@ impl OcelotApp {
 
     /// Renders a VS Code-style command palette modal.
     fn render_command_palette(&mut self, ui: &mut egui::Ui) {
-        let commands = [
-            ("New File", "workbench.action.files.newUntitledFile"),
-            ("Open File", "workbench.action.files.openFile"),
-            ("Save", "workbench.action.files.save"),
-            ("Toggle Source Control", "ocelot.action.toggleScm"),
-            ("Refresh Source Control", "ocelot.action.refreshScm"),
-            ("Toggle Find/Replace", "workbench.action.find"),
-            ("Toggle Global Search", "workbench.action.globalSearch"),
-            ("Install Extensions", "workbench.action.installExtensions"),
-            ("Split Editor", "workbench.action.splitEditor"),
+        let mut commands: Vec<(String, String)> = vec![
             (
-                "Toggle Split Orientation",
-                "workbench.action.toggleEditorGroupLayout",
+                "New File".to_string(),
+                "workbench.action.files.newUntitledFile".to_string(),
             ),
-            ("Focus Next Pane", "workbench.action.focusNextGroup"),
-            ("Focus Previous Pane", "workbench.action.focusPreviousGroup"),
-            ("Close Pane", "workbench.action.closeGroup"),
-            ("Start Debugging", "workbench.action.debug.start"),
-            ("Toggle Command Palette", "workbench.action.showCommands"),
             (
-                "Toggle Terminal",
-                "workbench.action.terminal.toggleTerminal",
+                "Open File".to_string(),
+                "workbench.action.files.openFile".to_string(),
             ),
-            ("Open Settings", "workbench.action.openSettings"),
-            ("Show Extensions", "workbench.view.extensions"),
-            ("Toggle Blame Gutter", "ocelot.action.toggleBlameGutter"),
+            (
+                "Save".to_string(),
+                "workbench.action.files.save".to_string(),
+            ),
+            (
+                "Toggle Source Control".to_string(),
+                "ocelot.action.toggleScm".to_string(),
+            ),
+            (
+                "Refresh Source Control".to_string(),
+                "ocelot.action.refreshScm".to_string(),
+            ),
+            (
+                "Toggle Find/Replace".to_string(),
+                "workbench.action.find".to_string(),
+            ),
+            (
+                "Toggle Global Search".to_string(),
+                "workbench.action.globalSearch".to_string(),
+            ),
+            (
+                "Install Extensions".to_string(),
+                "workbench.action.installExtensions".to_string(),
+            ),
+            (
+                "Split Editor".to_string(),
+                "workbench.action.splitEditor".to_string(),
+            ),
+            (
+                "Toggle Split Orientation".to_string(),
+                "workbench.action.toggleEditorGroupLayout".to_string(),
+            ),
+            (
+                "Focus Next Pane".to_string(),
+                "workbench.action.focusNextGroup".to_string(),
+            ),
+            (
+                "Focus Previous Pane".to_string(),
+                "workbench.action.focusPreviousGroup".to_string(),
+            ),
+            (
+                "Close Pane".to_string(),
+                "workbench.action.closeGroup".to_string(),
+            ),
+            (
+                "Start Debugging".to_string(),
+                "workbench.action.debug.start".to_string(),
+            ),
+            (
+                "Toggle Command Palette".to_string(),
+                "workbench.action.showCommands".to_string(),
+            ),
+            (
+                "Toggle Terminal".to_string(),
+                "workbench.action.terminal.toggleTerminal".to_string(),
+            ),
+            (
+                "Open Settings".to_string(),
+                "workbench.action.openSettings".to_string(),
+            ),
+            (
+                "Show Extensions".to_string(),
+                "workbench.view.extensions".to_string(),
+            ),
+            (
+                "Toggle Blame Gutter".to_string(),
+                "ocelot.action.toggleBlameGutter".to_string(),
+            ),
         ];
-        let available: Vec<&(&str, &str)> = commands
+        for cmd in &self.contributed_commands {
+            commands.push((
+                format!("{} ({})", cmd.title, cmd.command),
+                cmd.command.clone(),
+            ));
+        }
+        let available: Vec<&(String, String)> = commands
             .iter()
             .filter(|(label, _)| {
                 label
@@ -1836,7 +1910,7 @@ impl OcelotApp {
                     .max_height(300.0)
                     .show(ui, |ui| {
                         for (label, cmd) in available {
-                            if ui.selectable_label(false, *label).clicked() {
+                            if ui.selectable_label(false, label.as_str()).clicked() {
                                 self.show_command_palette = false;
                                 self.apply_action(Action::Command(cmd.to_string()));
                             }
@@ -1932,6 +2006,18 @@ impl OcelotApp {
                         "workbench.view.extensions".to_string(),
                     ),
                 });
+                for kb in &self.contributed_keybindings {
+                    if kb.command.is_empty() {
+                        continue;
+                    }
+                    bindings.push(ocelot_core::keymap::KeyBinding {
+                        keys: Self::parse_contributed_keys(&kb.key)
+                            .unwrap_or_else(|| vec![ocelot_core::keymap::KeyChord::plain('?')]),
+                        when: None,
+                        context: None,
+                        action: ocelot_core::keymap::Action::Command(kb.command.clone()),
+                    });
+                }
                 self.keymap.load(bindings);
             }
         }
@@ -2590,19 +2676,52 @@ impl OcelotApp {
         match read_manifest(file) {
             Ok(manifest) => {
                 let id = manifest.id.clone();
-                match self.extension_host.spawn_extension(
+                let bin_path = path.to_string_lossy().to_string();
+                self.extension_host.register_installed_extension(
                     id.clone(),
-                    path.to_string_lossy().to_string(),
-                    vec![],
-                ) {
-                    Ok(()) => {
-                        self.status = format!("Loaded extension: {} v{}", id, manifest.version);
-                        self.register_contributions(&manifest);
+                    manifest.clone(),
+                    bin_path,
+                );
+                self.register_contributions(&manifest);
+                let should_activate = manifest.activation_events.is_empty()
+                    || manifest.activation_events.contains(&"*".to_string());
+                if should_activate {
+                    match self.extension_host.spawn_extension(
+                        id.clone(),
+                        path.to_string_lossy().to_string(),
+                        vec![],
+                    ) {
+                        Ok(()) => {
+                            self.status = format!("Loaded extension: {} v{}", id, manifest.version);
+                        }
+                        Err(e) => self.status = format!("Failed to spawn extension: {e}"),
                     }
-                    Err(e) => self.status = format!("Failed to spawn extension: {e}"),
+                } else {
+                    self.status =
+                        format!("Installed extension: {} v{} (lazy)", id, manifest.version);
                 }
             }
             Err(e) => self.status = format!("Invalid .ocx manifest: {e}"),
+        }
+    }
+
+    fn activate_extension_for_command(&mut self, command_id: &str) {
+        let event = format!("onCommand:{command_id}");
+        let to_activate: Vec<String> = self
+            .extension_host
+            .installed_extension_ids()
+            .into_iter()
+            .filter(|id| {
+                self.extension_host
+                    .manifest(id)
+                    .map(|m| m.activation_events.contains(&event))
+                    .unwrap_or(false)
+            })
+            .collect();
+        for id in to_activate {
+            if let Err(e) = self.extension_host.activate(&id) {
+                self.status = format!("Failed to activate {id}: {e}");
+            }
         }
     }
 
@@ -2619,6 +2738,38 @@ impl OcelotApp {
                     .extend(keybindings.iter().cloned());
             }
         }
+    }
+
+    fn parse_contributed_keys(key: &str) -> Option<Vec<ocelot_core::keymap::KeyChord>> {
+        if key.is_empty() {
+            return None;
+        }
+        let parts: Vec<&str> = key.split('+').collect();
+        let last = parts.last().copied()?;
+        if last.len() != 1 {
+            return None;
+        }
+        let ch = last.chars().next()?;
+        let mut chords = Vec::new();
+        if parts.contains(&"ctrl") || parts.contains(&"cmd") {
+            chords.push(ocelot_core::keymap::KeyChord::with_modifier(
+                ocelot_core::keymap::KeyCode::Ctrl,
+                ch,
+            ));
+        } else if parts.contains(&"alt") {
+            chords.push(ocelot_core::keymap::KeyChord::with_modifier(
+                ocelot_core::keymap::KeyCode::Alt,
+                ch,
+            ));
+        } else if parts.contains(&"shift") {
+            chords.push(ocelot_core::keymap::KeyChord::with_modifier(
+                ocelot_core::keymap::KeyCode::Shift,
+                ch,
+            ));
+        } else {
+            chords.push(ocelot_core::keymap::KeyChord::plain(ch));
+        }
+        Some(chords)
     }
 
     fn search_marketplace(&mut self) {

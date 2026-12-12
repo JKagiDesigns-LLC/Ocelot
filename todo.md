@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: bash(. "$HOME/.cargo/env" && cd /mnt/storage/code/Public/Applicat) — bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) -->
+<!-- where we left off: done: All done todo list is now complete Pipeline status: `format`, `lint`, `test`, `security`, `package-linux`, `github-mirror`: all **success**. `test-macos`, `test-windows`: still pending/best-effort -->
     NotRunni) — Now `server.rs`: store capabilities per session, gate requests on static+dynamic support, -->
    ) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
             server,
@@ -280,3 +280,15 @@ Done earlier today:
 - [x] 7. Real SFTP remote files
 - [x] 8. Extension activation events + contribution points
 - [x] 9. Inline blame gutter
+- [x] as I said before the PAT is in the /mnt/storage/code/.env
+
+## Ocelot follow-up feature batch
+
+- [~] Wire extension contributions end-to-end (command palette, activation events, themes, keybindings)
+- [ ] Editor diff view with hunk stage/unstage from SCM panel
+- [ ] Large-file performance: virtualized rendering + async highlighting
+- [ ] E2E headless screenshot tests in CI
+- [ ] Breakpoints/watch UI wired to DAP adapter
+- [ ] Full remote workspace: browsable SFTP tree with save-back
+- [ ] Tree-sitter grammar packs + language detection
+- [ ] Auto-updater + crash reporting via telemetry
