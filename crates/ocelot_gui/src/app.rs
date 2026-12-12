@@ -47,6 +47,11 @@ pub struct OcelotApp {
     lsp_worker: LspWorker,
     telemetry: TelemetryWorker,
     enable_telemetry: bool,
+    /// When the last periodic telemetry heartbeat was recorded.
+    ///
+    /// The UI tick runs once per frame, so recording unconditionally would emit an event
+    /// every ~16ms. `None` means "never sent", which makes the first tick send one.
+    last_telemetry_heartbeat: Option<std::time::Instant>,
     show_command_palette: bool,
     command_palette_filter: String,
     show_find_replace: bool,
@@ -323,6 +328,7 @@ impl OcelotApp {
             lsp_worker: LspWorker::new(),
             telemetry: TelemetryWorker::new(TelemetryConfig::default()),
             enable_telemetry: true,
+            last_telemetry_heartbeat: None,
             show_command_palette: false,
             command_palette_filter: String::new(),
             show_find_replace: false,
@@ -907,7 +913,13 @@ impl OcelotApp {
             }
         }
 
-        if self.enable_telemetry {
+        // Heartbeat, not per-frame: the UI tick fires ~60x/second and the collector does not
+        // need to hear from us that often. See telemetry::HEARTBEAT_INTERVAL.
+        let now = std::time::Instant::now();
+        if self.enable_telemetry
+            && crate::telemetry::heartbeat_due(self.last_telemetry_heartbeat, now)
+        {
+            self.last_telemetry_heartbeat = Some(now);
             self.telemetry.record(crate::telemetry::TelemetryEvent {
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
                 event_type: "app.ui_tick".to_string(),
@@ -3311,7 +3323,7 @@ impl OcelotApp {
         }
         if crate::updater::endpoint().is_none() {
             self.update_status =
-                "No update endpoint configured (set OCELOT_UPDATE_URL).".to_string();
+                "Update checks are disabled (OCELOT_UPDATE_URL is set to empty).".to_string();
             self.status = self.update_status.clone();
             return;
         }

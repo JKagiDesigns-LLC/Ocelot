@@ -18,6 +18,12 @@ pub struct TelemetryEvent {
     pub platform: Option<String>,
 }
 
+/// The collector used when `OCELOT_TELEMETRY_URL` is not set at all.
+///
+/// Batches are posted to `<endpoint>/batch`, so this is the base path the server's ingest
+/// routes hang off, not the full route.
+pub const DEFAULT_ENDPOINT: &str = "https://jkd-ops.jkagidesigns.com/api/telemetry";
+
 /// Telemetry configuration.
 #[derive(Clone, Debug)]
 pub struct TelemetryConfig {
@@ -29,8 +35,58 @@ impl Default for TelemetryConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            endpoint: std::env::var("OCELOT_TELEMETRY_URL").unwrap_or_default(),
+            endpoint: resolve_endpoint(std::env::var("OCELOT_TELEMETRY_URL").ok()),
         }
+    }
+}
+
+/// Resolves the collector endpoint from an optional environment value.
+///
+/// The three states are distinct and must stay that way:
+///
+/// * `None` — the variable is unset, so use [`DEFAULT_ENDPOINT`]. A fresh install reports
+///   crashes out of the box, which is the point of shipping a crash hook at all.
+/// * `Some("")` — explicitly empty: telemetry is switched off. This is how a user or a
+///   packaging script disables reporting without also having to find a settings toggle,
+///   so it must not fall back to the default.
+/// * `Some(url)` — an override, used verbatim.
+///
+/// Collapsing `None` and `Some("")` (the obvious `unwrap_or_default`) silently re-enables
+/// reporting for anyone who disabled it that way, so the distinction is load-bearing.
+pub fn resolve_endpoint(value: Option<String>) -> String {
+    match value {
+        None => DEFAULT_ENDPOINT.to_string(),
+        Some(v) => v,
+    }
+}
+
+/// Whether events should be sent for this config.
+///
+/// Both halves matter: `enabled` is the user's setting, and a blank endpoint means telemetry
+/// was switched off through the environment (see [`resolve_endpoint`]).
+pub fn is_active(config: &TelemetryConfig) -> bool {
+    config.enabled && !config.endpoint.trim().is_empty()
+}
+
+/// How many events are held before a flush is forced, so the buffer is bounded.
+pub const BATCH_SIZE: usize = 32;
+
+/// How long to wait between periodic heartbeats.
+///
+/// The UI tick fires every frame — 60 times a second — and recording an event each time
+/// would be roughly 216,000 events an hour from a single idle window. A heartbeat every
+/// 5 minutes is enough to tell "this build is alive and in use" from "this build was
+/// opened once and abandoned", which is all the collector needs.
+pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(300);
+
+/// Whether a heartbeat is due, given when the last one was recorded.
+///
+/// Split out from the render loop so the policy is testable without an egui context:
+/// the caller passes `now`, so a test can walk a clock forward instead of sleeping.
+pub fn heartbeat_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    match last {
+        None => true,
+        Some(prev) => now.saturating_duration_since(prev) >= HEARTBEAT_INTERVAL,
     }
 }
 
@@ -114,15 +170,20 @@ impl TelemetryWorker {
 }
 
 async fn flush_loop(config: TelemetryConfig, rx: Receiver<TelemetryEvent>) {
+    // A disabled collector should not accumulate events at all. Returning early drops every
+    // send on the floor, which bounds memory: the alternative (buffering forever) grows
+    // without limit on a machine where the user asked us not to report.
+    if !is_active(&config) {
+        return;
+    }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .ok();
-    if client.is_none() {
+    let Some(client) = client else {
         return;
-    }
-    let client = client.unwrap();
-    let mut batch: Vec<TelemetryEvent> = Vec::with_capacity(32);
+    };
+    let mut batch: Vec<TelemetryEvent> = Vec::with_capacity(BATCH_SIZE);
     let mut interval = tokio::time::interval(Duration::from_secs(30));
 
     loop {
@@ -133,15 +194,15 @@ async fn flush_loop(config: TelemetryConfig, rx: Receiver<TelemetryEvent>) {
                 }
             }
             event = async { rx.recv() } => {
-                if let Ok(event) = event {
-                    if config.enabled && !config.endpoint.is_empty() {
+                match event {
+                    Ok(event) => {
                         batch.push(event);
-                        if batch.len() >= 32 {
+                        if batch.len() >= BATCH_SIZE {
                             send_batch(&config, &client, &std::mem::take(&mut batch)).await;
                         }
                     }
-                } else {
-                    break;
+                    // Every sender is gone; nothing more can arrive.
+                    Err(_) => break,
                 }
             }
         }
@@ -187,10 +248,115 @@ mod tests {
     }
 
     #[test]
-    fn worker_sender_is_cloneable() {
-        let worker = TelemetryWorker::new(TelemetryConfig {
+    fn unset_endpoint_falls_back_to_the_collector() {
+        assert_eq!(resolve_endpoint(None), DEFAULT_ENDPOINT);
+    }
+
+    #[test]
+    fn explicit_empty_endpoint_disables_reporting() {
+        // The distinction that makes opt-out-by-environment work: an explicitly empty value
+        // must NOT fall back to the default.
+        assert_eq!(resolve_endpoint(Some(String::new())), "");
+        let config = TelemetryConfig {
+            enabled: true,
+            endpoint: resolve_endpoint(Some(String::new())),
+        };
+        assert!(!is_active(&config));
+    }
+
+    #[test]
+    fn explicit_endpoint_overrides_the_default() {
+        let url = "http://127.0.0.1:9000/api/telemetry".to_string();
+        assert_eq!(resolve_endpoint(Some(url.clone())), url);
+    }
+
+    #[test]
+    fn active_requires_both_the_setting_and_an_endpoint() {
+        let off = TelemetryConfig {
             enabled: false,
-            endpoint: String::new(),
+            endpoint: DEFAULT_ENDPOINT.to_string(),
+        };
+        assert!(!is_active(&off));
+
+        let on = TelemetryConfig {
+            enabled: true,
+            endpoint: DEFAULT_ENDPOINT.to_string(),
+        };
+        assert!(is_active(&on));
+
+        // Whitespace is not an endpoint.
+        let blank = TelemetryConfig {
+            enabled: true,
+            endpoint: "   ".to_string(),
+        };
+        assert!(!is_active(&blank));
+    }
+
+    #[test]
+    fn default_endpoint_targets_the_ops_collector() {
+        // Pins the production collector so a refactor cannot quietly point releases at a
+        // developer's localhost.
+        assert!(DEFAULT_ENDPOINT.starts_with("https://"));
+        assert!(DEFAULT_ENDPOINT.contains("jkd-ops.jkagidesigns.com"));
+        assert!(DEFAULT_ENDPOINT.ends_with("/api/telemetry"));
+    }
+
+    #[test]
+    fn first_heartbeat_is_always_due() {
+        assert!(heartbeat_due(None, std::time::Instant::now()));
+    }
+
+    #[test]
+    fn heartbeat_waits_out_the_interval() {
+        let start = std::time::Instant::now();
+        assert!(!heartbeat_due(Some(start), start));
+        assert!(!heartbeat_due(
+            Some(start),
+            start + HEARTBEAT_INTERVAL - Duration::from_secs(1)
+        ));
+        assert!(heartbeat_due(Some(start), start + HEARTBEAT_INTERVAL));
+    }
+
+    #[test]
+    fn heartbeat_interval_throttles_a_per_frame_tick() {
+        // The bug this guards: at 60fps, a per-frame event is ~216k/hour. Simulate one
+        // second of frames at 60Hz and assert only one event is emitted.
+        let start = std::time::Instant::now();
+        let mut last: Option<std::time::Instant> = None;
+        let mut sent = 0;
+        for frame in 0..60u32 {
+            let now = start + Duration::from_millis((frame as u64) * 1000 / 60);
+            if heartbeat_due(last, now) {
+                sent += 1;
+                last = Some(now);
+            }
+        }
+        assert_eq!(sent, 1, "a second of 60Hz ticks must produce one heartbeat");
+    }
+
+    #[test]
+    fn disabled_config_is_not_active() {
+        // Whether an opted-out client accepts a *send* is a race: the flush thread returns
+        // and drops the receiver asynchronously, so a send just after construction may or
+        // may not observe a closed channel. Asserting on the send would be flaky; the
+        // deterministic property is that the config is inactive, which is what the flush
+        // loop keys off before it returns.
+        for endpoint in [String::new(), DEFAULT_ENDPOINT.to_string()] {
+            let config = TelemetryConfig {
+                enabled: false,
+                endpoint,
+            };
+            assert!(!is_active(&config));
+        }
+    }
+
+    #[test]
+    fn enabled_worker_accepts_events_from_a_cloned_sender() {
+        // The crash hook holds a clone of this sender for the whole process lifetime, so
+        // sending through a clone has to keep working.
+        let worker = TelemetryWorker::new(TelemetryConfig {
+            enabled: true,
+            endpoint: DEFAULT_ENDPOINT.to_string(),
         });
         let tx = worker.sender();
         assert!(tx.send(crash_event("x", "y")).is_ok());
