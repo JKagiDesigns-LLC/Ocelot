@@ -237,7 +237,7 @@
 - [x] jkd-ops: tests for ingest validation and auth
 - [x] ocelot: point OCELOT_TELEMETRY_URL at jkd-ops ingest in app defaults + docs
 - [x] ocelot: verify telemetry batch shape matches the ingest schema
-- [ ] Ocelot IDE: pick and start next feature batch toward Eclipse/VS Community parity
+- [~] Ocelot IDE: pick and start next feature batch toward Eclipse/VS Community parity
 
 ## Ocelot: settings toggles, jkd-ops deploy, roadmap features
 
@@ -254,4 +254,4 @@
 # done: 5935c4f + faf8b93 + 12f82ff -- rg --json backend, async worker with cancellation,
 # per-file grouping, error reporting, absolute result paths.
 - [x] Roadmap: workspace search with ripgrep backend
-- [~] BLOCKED (needs akmadmin): new role+credentials for ocelot, no reuse of old ones
+- [ ] BLOCKED (needs akmadmin): new role+credentials for ocelot, no reuse of old ones

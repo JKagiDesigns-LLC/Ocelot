@@ -77,6 +77,29 @@ impl HeadlessContext {
         });
     }
 
+    /// Run one update pass and hand the full egui output to `inspect`.
+    ///
+    /// Lets tests assert on what the UI actually painted (text, shapes) rather than only on
+    /// the primitives it tessellated into, which carry geometry but no strings.
+    pub fn run_with_output<F>(&self, app: &mut OcelotApp, width: f32, height: f32, inspect: F)
+    where
+        F: FnOnce(&egui::FullOutput, &egui::Context),
+    {
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            ..Default::default()
+        };
+        let full_output = self.ctx.run(raw_input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.ui(ui);
+            });
+        });
+        inspect(&full_output, &self.ctx);
+    }
+
     /// Tessellate the app UI into clipped primitives for deterministic testing.
     ///
     /// This avoids needing a GPU or window, while still exercising the full

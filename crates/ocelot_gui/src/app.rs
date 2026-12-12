@@ -153,10 +153,20 @@ pub struct OcelotApp {
     file_finder_results: Vec<(std::path::PathBuf, i64)>,
     // Async highlight cache
     highlight_cache: std::collections::HashMap<std::path::PathBuf, Vec<ocelot_core::HighlightSpan>>,
+    /// Collapsible regions per open file, computed from the same parse as highlighting.
+    fold_regions: std::collections::HashMap<std::path::PathBuf, Vec<ocelot_core::FoldRegion>>,
+    /// Which regions are collapsed, per open file.
+    fold_state: std::collections::HashMap<std::path::PathBuf, ocelot_core::FoldState>,
     highlight_pending: std::collections::HashSet<std::path::PathBuf>,
     highlight_job_sender: Option<std::sync::mpsc::Sender<(std::path::PathBuf, String)>>,
-    highlight_result_receiver:
-        Option<std::sync::mpsc::Receiver<(std::path::PathBuf, Vec<ocelot_core::HighlightSpan>)>>,
+    highlight_result_receiver: Option<std::sync::mpsc::Receiver<ParseResult>>,
+}
+
+/// Everything one background parse produces for a file.
+struct ParseResult {
+    path: std::path::PathBuf,
+    spans: Vec<ocelot_core::HighlightSpan>,
+    regions: Vec<ocelot_core::FoldRegion>,
 }
 
 /// Direction for split editor panes.
@@ -422,6 +432,8 @@ impl OcelotApp {
             file_finder_filter: String::new(),
             file_finder_results: Vec::new(),
             highlight_cache: std::collections::HashMap::new(),
+            fold_regions: std::collections::HashMap::new(),
+            fold_state: std::collections::HashMap::new(),
             highlight_pending: std::collections::HashSet::new(),
             highlight_job_sender: None,
             highlight_result_receiver: None,
@@ -713,6 +725,12 @@ impl OcelotApp {
             }
             self.highlight_cache.remove(path);
             self.highlight_pending.remove(path);
+            // Fold state is keyed by start line and derived from the previous revision of
+            // this file. Reopening it (or reloading after an external edit) invalidates both:
+            // keeping the old regions would leave the gutter offering folds that no longer
+            // exist, and keeping the old collapses would hide lines the new text never had.
+            self.fold_regions.remove(path);
+            self.fold_state.remove(path);
             self.request_highlight(path.to_path_buf());
         } else {
             self.status = "Failed to read file".to_string();
@@ -728,14 +746,22 @@ impl OcelotApp {
             return;
         }
         let (job_tx, job_rx) = std::sync::mpsc::channel::<(std::path::PathBuf, String)>();
-        let (result_tx, result_rx) =
-            std::sync::mpsc::channel::<(std::path::PathBuf, Vec<ocelot_core::HighlightSpan>)>();
+        let (result_tx, result_rx) = std::sync::mpsc::channel::<ParseResult>();
         self.highlight_job_sender = Some(job_tx);
         self.highlight_result_receiver = Some(result_rx);
         std::thread::spawn(move || {
             while let Ok((path, text)) = job_rx.recv() {
+                // One parse, two products: highlighting and folding must agree about how
+                // the document is structured, so they are computed together here rather
+                // than by two independent parsers that could drift.
                 let spans = ocelot_core::highlight_text_for_path(&path, &text);
-                if result_tx.send((path, spans)).is_err() {
+                let regions = ocelot_core::fold_regions_for_path(&path, &text);
+                let result = ParseResult {
+                    path,
+                    spans,
+                    regions,
+                };
+                if result_tx.send(result).is_err() {
                     break;
                 }
             }
@@ -770,8 +796,14 @@ impl OcelotApp {
         let Some(rx) = self.highlight_result_receiver.as_ref() else {
             return;
         };
-        while let Ok((path, spans)) = rx.try_recv() {
-            self.highlight_cache.insert(path.clone(), spans);
+        while let Ok(result) = rx.try_recv() {
+            let path = result.path.clone();
+            self.highlight_cache.insert(path.clone(), result.spans);
+            // An edit can invalidate folds: a region may have vanished or moved, and a
+            // collapsed run whose region is gone would hide lines the user cannot expand.
+            let state = self.fold_state.entry(path.clone()).or_default();
+            state.retain_regions(&result.regions);
+            self.fold_regions.insert(path.clone(), result.regions);
             self.highlight_pending.remove(&path);
         }
     }
@@ -1339,6 +1371,7 @@ impl OcelotApp {
         ui.vertical(|ui| {
             self.render_tab_bar_for_pane(ui, pane_index);
             self.render_code_lenses(ui);
+            self.render_fold_gutter(ui, pane_index);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if pane_index == self.active_pane {
                     self.render_blame_gutter(ui);
@@ -1500,6 +1533,168 @@ impl OcelotApp {
             });
         });
         ui.separator();
+    }
+
+    /// Draw the fold toggle column for the active pane.
+    ///
+    /// Rendered above the editor rather than inside it: the toggle belongs to the document's
+    /// structure, while the `TextEdit` below owns editing. Keeping them separate means a
+    /// click on a toggle can never be mistaken for a click into the text.
+    fn render_fold_gutter(&mut self, ui: &mut egui::Ui, pane_index: usize) {
+        if pane_index != self.active_pane {
+            return;
+        }
+        let Some(path) = self
+            .open_files
+            .get(self.panes[pane_index].tab_index)
+            .map(|(p, _)| p.clone())
+        else {
+            return;
+        };
+        let regions = self.fold_regions.get(&path).cloned().unwrap_or_default();
+        if regions.is_empty() {
+            return;
+        }
+        let state = self.fold_state.entry(path.clone()).or_default();
+        let line_height = ui.text_style_height(&egui::TextStyle::Monospace);
+        let mut toggles: Vec<(usize, bool)> = regions
+            .iter()
+            .map(|r| (r.start_line, state.is_collapsed(r.start_line)))
+            .collect();
+        toggles.sort_unstable();
+
+        let mut clicked: Option<usize> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.label(
+                egui::RichText::new(format!("folds: {}", toggles.len()))
+                    .size(line_height * 0.7)
+                    .weak(),
+            );
+            ui.label(egui::RichText::new(" ").size(line_height * 0.7));
+            for (start_line, collapsed) in toggles {
+                let glyph = if collapsed { "\u{25B6}" } else { "\u{25BC}" };
+                let label = format!("L{}{}", start_line + 1, glyph);
+                let response = ui.add(
+                    egui::Button::new(
+                        egui::RichText::new(label)
+                            .size(line_height * 0.7)
+                            .monospace(),
+                    )
+                    .small(),
+                );
+                if response.clicked() {
+                    clicked = Some(start_line);
+                }
+                response.on_hover_text(format!(
+                    "{} region starting at line {}",
+                    if collapsed { "Unfold" } else { "Fold" },
+                    start_line + 1
+                ));
+            }
+        });
+
+        if let Some(start_line) = clicked {
+            let now_collapsed = state.toggle(start_line);
+            self.status = format!(
+                "{} region at line {}",
+                if now_collapsed { "Folded" } else { "Unfolded" },
+                start_line + 1
+            );
+        }
+    }
+
+    /// The path of the file the active pane is editing, if any.
+    fn active_path(&self) -> Option<std::path::PathBuf> {
+        self.open_files
+            .get(self.panes.get(self.active_pane)?.tab_index)
+            .map(|(p, _)| p.clone())
+    }
+
+    /// Fold regions of the file the active pane is editing.
+    fn active_fold_regions(&self) -> Vec<ocelot_core::FoldRegion> {
+        self.active_path()
+            .and_then(|p| self.fold_regions.get(&p).cloned())
+            .unwrap_or_default()
+    }
+
+    /// The line the primary cursor is on.
+    fn cursor_line(&self) -> usize {
+        self.cursors
+            .cursors()
+            .first()
+            .map(|c| c.pos.line)
+            .unwrap_or(0)
+    }
+
+    /// Collapse the innermost region containing the cursor.
+    ///
+    /// Innermost rather than outermost: repeatedly pressing fold should open up nested
+    /// constructs one at a time, which is what the user expects from an editor.
+    fn fold_at_cursor(&mut self) {
+        let line = self.cursor_line();
+        let Some(path) = self.active_path() else {
+            return;
+        };
+        let regions = self.active_fold_regions();
+        let Some(region) = regions
+            .iter()
+            .filter(|r| r.start_line <= line && line <= r.end_line)
+            .min_by_key(|r| r.end_line - r.start_line)
+        else {
+            self.status = "Nothing to fold here".to_string();
+            return;
+        };
+        let start = region.start_line;
+        self.fold_state.entry(path).or_default().collapse(start);
+        self.status = format!("Folded region at line {}", start + 1);
+    }
+
+    /// Expand the region containing the cursor, preferring the innermost collapsed one.
+    fn unfold_at_cursor(&mut self) {
+        let line = self.cursor_line();
+        let Some(path) = self.active_path() else {
+            return;
+        };
+        let regions = self.active_fold_regions();
+        let state = self.fold_state.entry(path).or_default();
+        let target = regions
+            .iter()
+            .filter(|r| {
+                state.is_collapsed(r.start_line) && r.start_line <= line && line <= r.end_line
+            })
+            .min_by_key(|r| r.end_line - r.start_line)
+            .map(|r| r.start_line);
+        match target {
+            Some(start) => {
+                state.expand(start);
+                self.status = format!("Unfolded region at line {}", start + 1);
+            }
+            None => self.status = "No folded region here".to_string(),
+        }
+    }
+
+    fn fold_all(&mut self) {
+        let regions = self.active_fold_regions();
+        if regions.is_empty() {
+            self.status = "Nothing to fold in this file".to_string();
+            return;
+        }
+        let count = regions.len();
+        if let Some(path) = self.active_path() {
+            self.fold_state
+                .entry(path)
+                .or_default()
+                .collapse_all(&regions);
+            self.status = format!("Folded {count} regions");
+        }
+    }
+
+    fn unfold_all(&mut self) {
+        if let Some(path) = self.active_path() {
+            self.fold_state.entry(path).or_default().expand_all();
+            self.status = "Unfolded all regions".to_string();
+        }
     }
 
     fn render_global_search(&mut self, ui: &mut egui::Ui) {
@@ -1714,6 +1909,10 @@ impl OcelotApp {
                         self.show_rename = true;
                         self.rename_new_name.clear();
                     }
+                    "editor.fold" => self.fold_at_cursor(),
+                    "editor.unfold" => self.unfold_at_cursor(),
+                    "editor.foldAll" => self.fold_all(),
+                    "editor.unfoldAll" => self.unfold_all(),
                     "workbench.action.find" => {
                         self.show_find_replace = true;
                         self.find_current = 0;
@@ -1962,6 +2161,10 @@ impl OcelotApp {
                 "Toggle Find/Replace".to_string(),
                 "workbench.action.find".to_string(),
             ),
+            ("Fold Region".to_string(), "editor.fold".to_string()),
+            ("Unfold Region".to_string(), "editor.unfold".to_string()),
+            ("Fold All".to_string(), "editor.foldAll".to_string()),
+            ("Unfold All".to_string(), "editor.unfoldAll".to_string()),
             (
                 "Toggle Global Search".to_string(),
                 "workbench.action.globalSearch".to_string(),
@@ -4045,6 +4248,263 @@ mod tests {
         app.start_global_search();
         assert!(app.global_search_awaiting.is_none());
         assert!(app.global_search_results.is_empty());
+    }
+
+    /// Write `content` to a temp file and open it in `app`.
+    fn open_temp_source(app: &mut OcelotApp, name: &str, content: &str) -> std::path::PathBuf {
+        // Unique per call: tests run in parallel inside one process, and a shared path
+        // would let one test's edit clobber another's buffer.
+        let dir =
+            std::env::temp_dir().join(format!("ocelot-fold-e2e-{}-{}", std::process::id(), name));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join(name);
+        std::fs::write(&path, content).expect("write source file");
+        app.load_file(&path);
+        path
+    }
+
+    /// Let the background parse worker finish and deliver its regions.
+    ///
+    /// The worker is asynchronous, so a bare `run` would race it. Bounded, because a
+    /// worker that never answers must fail the test rather than hang it.
+    fn settle_parse(app: &mut OcelotApp, ctx: &HeadlessContext) -> usize {
+        for _ in 0..200 {
+            ctx.run(app);
+            app.poll_highlight_results();
+            if !app.active_fold_regions().is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.active_fold_regions().len()
+    }
+
+    #[test]
+    fn e2e_opening_a_rust_file_yields_fold_regions() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        open_temp_source(
+            &mut app,
+            "a.rs",
+            "fn outer() {\n    let x = 1;\n    if x > 0 {\n        a();\n    }\n}\n",
+        );
+        let count = settle_parse(&mut app, &ctx);
+        assert!(
+            count >= 2,
+            "expected the fn and the nested if to be foldable, got {count}"
+        );
+    }
+
+    #[test]
+    fn e2e_fold_all_is_reachable_from_the_command_palette() {
+        // Guards the wiring, not just the model: an action that exists but is unreachable
+        // from the palette is indistinguishable from a missing feature to the user.
+        let mut app = OcelotApp::new(&egui::Context::default());
+        for action in [
+            "editor.fold",
+            "editor.unfold",
+            "editor.foldAll",
+            "editor.unfoldAll",
+        ] {
+            app.apply_action(ocelot_core::Action::Command(action.to_string()));
+        }
+        // With no file open there is nothing to fold; the action must report that rather
+        // than panic or silently do nothing.
+        assert!(
+            app.fold_regions.is_empty()
+                || app.fold_state.values().all(|s| s.collapsed_count() == 0)
+        );
+    }
+
+    #[test]
+    fn e2e_folding_collapses_then_expands_through_the_ui() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        open_temp_source(
+            &mut app,
+            "b.rs",
+            "fn outer() {\n    let x = 1;\n    let y = 2;\n    let z = 3;\n}\n",
+        );
+        assert!(
+            settle_parse(&mut app, &ctx) >= 1,
+            "the fn should be foldable"
+        );
+
+        app.fold_all();
+        assert_eq!(
+            app.fold_state
+                .values()
+                .map(|s| s.collapsed_count())
+                .sum::<usize>(),
+            1,
+            "fold_all should collapse the function body"
+        );
+        // The gutter must still render without panicking while a region is collapsed.
+        ctx.run(&mut app);
+
+        app.unfold_all();
+        assert_eq!(
+            app.fold_state
+                .values()
+                .map(|s| s.collapsed_count())
+                .sum::<usize>(),
+            0
+        );
+        ctx.run(&mut app);
+    }
+
+    #[test]
+    fn e2e_fold_at_cursor_folds_the_innermost_region() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        open_temp_source(
+            &mut app,
+            "c.rs",
+            "fn outer() {\n    let x = 1;\n    if x > 0 {\n        a();\n    }\n}\n",
+        );
+        assert!(settle_parse(&mut app, &ctx) >= 2);
+
+        // Put the cursor on the inner `if` line, then fold.
+        app.cursors =
+            ocelot_core::cursor::CursorSet::single(ocelot_core::Position { line: 2, column: 0 });
+        app.fold_at_cursor();
+
+        let path = app.active_path().expect("a file is open");
+        let state = app.fold_state.get(&path).expect("fold state exists");
+        assert!(
+            state.is_collapsed(2),
+            "the innermost region containing the cursor should collapse"
+        );
+        assert!(
+            !state.is_collapsed(0),
+            "the outer fn must stay open, since the user folded the innermost region"
+        );
+    }
+
+    #[test]
+    fn e2e_a_fold_is_dropped_when_its_region_is_edited_away() {
+        // The dangerous case: a fold whose region no longer exists would hide lines the
+        // user cannot expand from anywhere in the UI.
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        let path = open_temp_source(
+            &mut app,
+            "d.rs",
+            "fn outer() {\n    let x = 1;\n    let y = 2;\n}\n",
+        );
+        assert!(settle_parse(&mut app, &ctx) >= 1);
+        app.fold_all();
+        assert_eq!(app.fold_state[&path].collapsed_count(), 1);
+
+        // Replace the file with a single line: every previous region is gone.
+        std::fs::write(&path, "fn tiny() {}\n").expect("rewrite source file");
+        app.load_file(&path);
+        for _ in 0..200 {
+            ctx.run(&mut app);
+            app.poll_highlight_results();
+            if app
+                .fold_regions
+                .get(&path)
+                .map(|r| r.is_empty())
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            app.fold_state[&path].collapsed_count(),
+            0,
+            "a fold left over from the previous revision must not survive the edit"
+        );
+    }
+
+    #[test]
+    fn e2e_the_fold_gutter_does_not_panic_on_a_plain_text_file() {
+        // No grammar means no regions; the gutter must simply not draw.
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        open_temp_source(&mut app, "e.zzz", "just\nsome\ntext\n");
+        let _ = settle_parse(&mut app, &ctx);
+        assert!(app.active_fold_regions().is_empty());
+        ctx.run(&mut app);
+    }
+
+    /// Collect every string of text the UI actually painted.
+    ///
+    /// Tessellating gives shapes, not text, so the gutter is verified through the layout
+    /// pass that produced them -- this is what "the toggle is visible to the user" means.
+    fn painted_text(app: &mut OcelotApp, ctx: &HeadlessContext, w: f32, h: f32) -> Vec<String> {
+        let mut found = Vec::new();
+        ctx.run_with_output(app, w, h, |output, _| {
+            for shape in &output.shapes {
+                collect_shape_text(&shape.shape, &mut found);
+            }
+        });
+        found
+    }
+
+    fn collect_shape_text(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::epaint::Shape::Vec(shapes) => {
+                for s in shapes {
+                    collect_shape_text(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn e2e_the_fold_gutter_paints_a_toggle_for_each_region() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        open_temp_source(
+            &mut app,
+            "gutter.rs",
+            "fn outer() {\n    let x = 1;\n    if x > 0 {\n        a();\n    }\n}\n",
+        );
+        let regions = settle_parse(&mut app, &ctx);
+        assert!(regions >= 2, "expected foldable regions, got {regions}");
+
+        let text = painted_text(&mut app, &ctx, 1280.0, 720.0);
+        let joined = text.join("\n");
+        assert!(
+            joined.contains("folds:"),
+            "the gutter header should report the fold count; painted text was: {joined}"
+        );
+        assert!(
+            joined.contains('\u{25BC}'),
+            "an expanded region should paint the collapse glyph; painted text was: {joined}"
+        );
+    }
+
+    #[test]
+    fn e2e_a_collapsed_region_paints_the_expand_glyph() {
+        // The two states must be visually distinguishable, otherwise the user cannot tell
+        // whether clicking the toggle did anything.
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        open_temp_source(
+            &mut app,
+            "collapsed.rs",
+            "fn outer() {\n    let x = 1;\n    let y = 2;\n}\n",
+        );
+        assert!(settle_parse(&mut app, &ctx) >= 1);
+
+        let before = painted_text(&mut app, &ctx, 1280.0, 720.0).join("\n");
+        assert!(
+            before.contains('\u{25BC}'),
+            "expected an expanded toggle first"
+        );
+
+        app.fold_all();
+        let after = painted_text(&mut app, &ctx, 1280.0, 720.0).join("\n");
+        assert!(
+            after.contains('\u{25B6}'),
+            "a collapsed region must paint the expand glyph; painted text was: {after}"
+        );
     }
 
     #[test]

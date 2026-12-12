@@ -170,6 +170,31 @@ impl VscodeKeymap {
                     context: None,
                     action: Action::Command("workbench.action.showCommands".to_string()),
                 },
+                // Folding, on VS Code's chords.
+                KeyBinding {
+                    keys: vec![KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, '[')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("editor.fold".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, ']')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("editor.unfold".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, 'k')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("editor.foldAll".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, 'j')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("editor.unfoldAll".to_string()),
+                },
                 KeyBinding {
                     keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, '=')],
                     when: None,
