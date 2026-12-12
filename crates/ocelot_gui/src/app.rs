@@ -23,6 +23,9 @@ pub struct OcelotApp {
     settings: EditorSettings,
     keymap: Keymap,
     input_mode: InputMode,
+    macro_recorder: ocelot_core::macros::MacroRecorder,
+    macro_register: char,
+    macro_playback: Vec<ocelot_core::KeyChord>,
     status: String,
     extension_host: ocelot_extension_host::ExtensionHost,
     ai_router: AiRouter,
@@ -263,6 +266,9 @@ impl OcelotApp {
             settings: EditorSettings::new(),
             keymap: Keymap::new(),
             input_mode: InputMode::Insert,
+            macro_recorder: ocelot_core::macros::MacroRecorder::new(),
+            macro_register: 'a',
+            macro_playback: Vec::new(),
             status: "Ready".to_string(),
             extension_host: ocelot_extension_host::ExtensionHost::new(),
             ai_router: router,
@@ -1455,6 +1461,15 @@ impl OcelotApp {
     pub fn handle_event(&mut self, event: &egui::Event) {
         if let Some(chord) = Self::event_to_chord(event) {
             let mode = self.input_mode;
+            if self.macro_recorder.is_recording() {
+                self.macro_recorder.record(chord.clone());
+            }
+            if let Some(register) = self.macro_playback.pop() {
+                let action = self.keymap.handle_key(register, mode).cloned();
+                if let Some(action) = action {
+                    self.apply_action(action);
+                }
+            }
             let action = self.keymap.handle_key(chord, mode).cloned();
             if let Some(action) = action {
                 self.apply_action(action);
@@ -1657,6 +1672,24 @@ impl OcelotApp {
                     }
                     "redo" => {
                         self.redo_in_active_buffer();
+                    }
+                    "vim.macro.start" => {
+                        let register = self.macro_register;
+                        self.macro_recorder.start(register);
+                        self.status = format!("Recording macro @{}", register);
+                    }
+                    "vim.macro.stop" => {
+                        if let Some(register) = self.macro_recorder.stop() {
+                            self.status = format!("Recorded @{}", register);
+                        }
+                    }
+                    "vim.macro.play" => {
+                        let register = self.macro_register;
+                        if let Some(chords) =
+                            self.macro_recorder.chords(register).map(|c| c.to_vec())
+                        {
+                            self.macro_playback = chords.into_iter().rev().collect();
+                        }
                     }
                     _ => {}
                 }

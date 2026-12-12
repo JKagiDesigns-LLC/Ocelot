@@ -275,8 +275,8 @@ Done earlier today:
 - [x] 2. Workspace-wide search (Ctrl+Shift+F)
 - [x] 3. Rename symbol via LSP
 - [x] 4. Code lens / inline reference counts
-- [~] 5. Bracket pair colorization
-- [ ] 6. Vim macro recording
+- [x] 5. Bracket pair colorization
+- [~] 6. Vim macro recording
 - [ ] 7. Real SFTP remote files
 - [ ] 8. Extension activation events + contribution points
 - [ ] 9. Inline blame gutter

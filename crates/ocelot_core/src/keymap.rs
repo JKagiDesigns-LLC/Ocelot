@@ -297,6 +297,24 @@ impl VimKeymap {
                     context: None,
                     action: Action::Command("vim.commandLine".to_string()),
                 },
+                KeyBinding {
+                    keys: vec![KeyChord::plain('q')],
+                    when: Some("vimMode == normal".to_string()),
+                    context: None,
+                    action: Action::Command("vim.macro.start".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::plain('Q')],
+                    when: Some("vimMode == normal".to_string()),
+                    context: None,
+                    action: Action::Command("vim.macro.stop".to_string()),
+                },
+                KeyBinding {
+                    keys: vec![KeyChord::plain('@')],
+                    when: Some("vimMode == normal".to_string()),
+                    context: None,
+                    action: Action::Command("vim.macro.play".to_string()),
+                },
             ],
         }
     }

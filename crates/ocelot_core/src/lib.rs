@@ -5,6 +5,7 @@ pub mod buffer;
 pub mod cursor;
 pub mod fuzzy;
 pub mod keymap;
+pub mod macros;
 pub mod remote;
 pub mod settings;
 pub mod snippets;
