@@ -260,3 +260,4 @@
 # per-file grouping, error reporting, absolute result paths.
 - [x] Roadmap: workspace search with ripgrep backend
 - [ ] BLOCKED (needs akmadmin): new role+credentials for ocelot, no reuse of old ones
+- [x] Download fix served a STALE build (200 + valid tarball, but old code). Switched release assets to the Generic Package Registry keyed by commit, and verification now compares SHA-256 instead of trusting the status code. Commits 8abfc83 + 9e74d51; pipeline 3190274988 all green. Verified: permalink serves 11,339,473 bytes, and the shipped binary contains the new code (old tarball did not).
