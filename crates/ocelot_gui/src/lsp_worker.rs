@@ -98,6 +98,10 @@ enum LspRequest {
         character: u32,
         new_name: String,
     },
+    CodeLens {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+    },
     CustomRequest {
         workspace_root: PathBuf,
         file_path: PathBuf,
@@ -329,6 +333,19 @@ impl LspWorker {
                                         .await;
                                     (method, res)
                                 }
+                                LspRequest::CodeLens {
+                                    workspace_root,
+                                    file_path,
+                                } => {
+                                    let method = "textDocument/codeLens".to_string();
+                                    let params = serde_json::json!({
+                                        "textDocument": { "uri": format!("file://{}", file_path.display()) }
+                                    });
+                                    let res = manager
+                                        .request(&workspace_root, &file_path, &method, params)
+                                        .await;
+                                    (method, res)
+                                }
                                 LspRequest::CustomRequest {
                                     workspace_root,
                                     file_path,
@@ -519,6 +536,14 @@ impl LspWorker {
             line,
             character,
             new_name,
+        });
+    }
+
+    /// Request code lenses for a file.
+    pub fn code_lens(&self, workspace_root: PathBuf, file_path: PathBuf) {
+        let _ = self.request_tx.send(LspRequest::CodeLens {
+            workspace_root,
+            file_path,
         });
     }
 

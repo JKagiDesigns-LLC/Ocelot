@@ -94,6 +94,8 @@ pub struct OcelotApp {
     // Rename symbol fields
     show_rename: bool,
     rename_new_name: String,
+    // Code lens fields
+    code_lenses: Vec<CodeLens>,
     // Signature help fields
     show_signature_help: bool,
     signature_label: String,
@@ -185,6 +187,14 @@ struct OutlineSymbol {
     kind: u8,
     range_start: Position,
     children: Vec<OutlineSymbol>,
+}
+
+#[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
+struct CodeLens {
+    line: usize,
+    command: String,
+    title: String,
 }
 
 impl OutlineSymbol {
@@ -318,6 +328,7 @@ impl OcelotApp {
             code_actions: Vec::new(),
             show_rename: false,
             rename_new_name: String::new(),
+            code_lenses: Vec::new(),
             show_signature_help: false,
             signature_label: String::new(),
             signature_doc: String::new(),
@@ -444,6 +455,27 @@ impl OcelotApp {
         if let Some(edit) = action.get("edit") {
             self.apply_workspace_edit(edit);
         }
+    }
+
+    fn parse_code_lenses(value: &serde_json::Value) -> Vec<CodeLens> {
+        let Some(items) = value.as_array() else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter_map(|item| {
+                let range = item.get("range")?;
+                let line = range.get("start")?.get("line")?.as_u64()? as usize;
+                let command = item.get("command")?;
+                let title = command.get("title")?.as_str()?.to_string();
+                let command_name = command.get("command")?.as_str()?.to_string();
+                Some(CodeLens {
+                    line,
+                    command: command_name,
+                    title,
+                })
+            })
+            .collect()
     }
 
     fn apply_workspace_edit(&mut self, edit: &serde_json::Value) {
@@ -589,7 +621,8 @@ impl OcelotApp {
                     .unwrap_or("")
                     .to_string();
                 self.lsp_worker
-                    .did_open(root, path.to_path_buf(), lang_id, text);
+                    .did_open(root.clone(), path.to_path_buf(), lang_id, text);
+                self.lsp_worker.code_lens(root, path.to_path_buf());
             }
         } else {
             self.status = "Failed to read file".to_string();
@@ -648,6 +681,18 @@ impl OcelotApp {
                     }
                     (None, Some(err)) => {
                         self.status = format!("LSP formatting error: {err}");
+                    }
+                    _ => {}
+                }
+            } else if result.method == "textDocument/codeLens" {
+                match (&result.data, &result.error) {
+                    (Some(data), None) => {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            self.code_lenses = Self::parse_code_lenses(&value);
+                        }
+                    }
+                    (None, Some(err)) => {
+                        self.status = format!("LSP codeLens error: {err}");
                     }
                     _ => {}
                 }
@@ -1117,6 +1162,7 @@ impl OcelotApp {
     fn render_pane(&mut self, ui: &mut egui::Ui, pane_index: usize) {
         ui.vertical(|ui| {
             self.render_tab_bar_for_pane(ui, pane_index);
+            self.render_code_lenses(ui);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let active_text = if let Some((_, b)) =
                     self.open_files.get_mut(self.panes[pane_index].tab_index)
@@ -2136,6 +2182,17 @@ impl OcelotApp {
                     }
                 });
             });
+    }
+
+    fn render_code_lenses(&self, ui: &mut egui::Ui) {
+        if self.code_lenses.is_empty() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for lens in &self.code_lenses {
+                let _ = ui.button(format!("{} | {}", lens.line + 1, lens.title));
+            }
+        });
     }
 
     fn render_rename(&mut self, ui: &mut egui::Ui) {

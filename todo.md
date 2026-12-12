@@ -273,8 +273,8 @@ Done earlier today:
 
 - [x] 1. Fuzzy file finder (Ctrl+P)
 - [x] 2. Workspace-wide search (Ctrl+Shift+F)
-- [~] 3. Rename symbol via LSP
-- [ ] 4. Code lens / inline reference counts
+- [x] 3. Rename symbol via LSP
+- [~] 4. Code lens / inline reference counts
 - [ ] 5. Bracket pair colorization
 - [ ] 6. Vim macro recording
 - [ ] 7. Real SFTP remote files

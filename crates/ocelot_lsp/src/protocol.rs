@@ -76,6 +76,7 @@ pub struct ServerCapabilities {
     pub document_formatting_provider: Option<serde_json::Value>,
     pub semantic_tokens_provider: Option<serde_json::Value>,
     pub code_action_provider: Option<serde_json::Value>,
+    pub code_lens_provider: Option<serde_json::Value>,
 }
 
 impl ServerCapabilities {
@@ -104,6 +105,7 @@ impl ServerCapabilities {
             "textDocument/rangeFormatting" => advertised(&self.document_range_formatting_provider),
             "textDocument/formatting" => advertised(&self.document_formatting_provider),
             "textDocument/codeAction" => advertised(&self.code_action_provider),
+            "textDocument/codeLens" => advertised(&self.code_lens_provider),
             _ => false,
         }
     }
@@ -345,6 +347,7 @@ mod tests {
         let none = ServerCapabilities::default();
         assert!(!none.supports("textDocument/didOpen"));
         assert!(!none.supports("textDocument/hover"));
+        assert!(!none.supports("textDocument/codeLens"));
         // Unknown methods are never claimed.
         assert!(!none.supports("textDocument/codeLens"));
     }
