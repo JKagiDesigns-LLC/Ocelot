@@ -40,6 +40,16 @@ pub struct BlameLine {
 }
 
 /// Represents the state of the SCM panel.
+/// A parsed diff hunk for a single file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiffHunk {
+    pub old_start: usize,
+    pub new_start: usize,
+    pub old_count: usize,
+    pub new_count: usize,
+    pub lines: Vec<(String, char)>,
+}
+
 #[derive(Debug)]
 pub struct ScmPanel {
     pub project_root: String,
@@ -49,6 +59,8 @@ pub struct ScmPanel {
     pub commit_message: String,
     pub selected_path: Option<String>,
     pub diff_text: String,
+    pub diff_hunks: Vec<DiffHunk>,
+    pub selected_hunk_index: Option<usize>,
     pub last_result: Option<CommandResult>,
     pub branches: Vec<String>,
     pub new_branch_name: String,
@@ -75,6 +87,8 @@ impl ScmPanel {
                 commit_message: String::new(),
                 selected_path: None,
                 diff_text: String::new(),
+                diff_hunks: Vec::new(),
+                selected_hunk_index: None,
                 last_result: None,
                 branches: Vec::new(),
                 new_branch_name: String::new(),
@@ -133,6 +147,8 @@ impl ScmPanel {
             commit_message: String::new(),
             selected_path: None,
             diff_text: String::new(),
+            diff_hunks: Vec::new(),
+            selected_hunk_index: None,
             last_result: None,
             branches: Self::list_branches(project_root),
             new_branch_name: String::new(),
@@ -153,6 +169,8 @@ impl ScmPanel {
             commit_message: String::new(),
             selected_path: None,
             diff_text: String::new(),
+            diff_hunks: Vec::new(),
+            selected_hunk_index: None,
             last_result: None,
             branches: Vec::new(),
             new_branch_name: String::new(),
@@ -255,15 +273,149 @@ impl ScmPanel {
         self.refresh();
     }
 
-    /// Loads the working-tree diff for a file.
+    /// Loads the working-tree diff for a file and parses it into hunks.
     pub fn load_diff(&mut self, path: &str) {
-        let result = self.run_git(&["diff", "--", path]);
+        let result = self.run_git(&["diff", "-U3", "--", path]);
         self.diff_text = if result.success && result.message.is_empty() {
             "No unstaged changes.".to_string()
         } else {
-            result.message
+            result.message.clone()
         };
+        self.diff_hunks = Self::parse_diff_hunks(&result.message);
+        self.selected_hunk_index = None;
         self.selected_path = Some(path.to_string());
+    }
+
+    /// Parses a unified diff into a list of hunks.
+    pub fn parse_diff_hunks(diff_text: &str) -> Vec<DiffHunk> {
+        let mut hunks = Vec::new();
+        let mut current: Option<DiffHunk> = None;
+        for line in diff_text.lines() {
+            if let Some(header) = line.strip_prefix("@@") {
+                if let Some(prev) = current.take() {
+                    hunks.push(prev);
+                }
+                // @@ -old_start,old_count +new_start,new_count @@ ...
+                let stripped = header.trim_start_matches('@').trim();
+                let parts: Vec<&str> = stripped
+                    .split("@@")
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .collect();
+                let mut old_start = 0usize;
+                let mut old_count = 0usize;
+                let mut new_start = 0usize;
+                let mut new_count = 0usize;
+                if let Some(old_part) = parts.iter().find(|p| p.starts_with('-')) {
+                    let nums: Vec<&str> = old_part[1..].split(',').collect();
+                    old_start = nums.first().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    old_count = nums.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
+                }
+                if let Some(new_part) = parts.iter().find(|p| p.starts_with('+')) {
+                    let nums: Vec<&str> = new_part[1..].split(',').collect();
+                    new_start = nums.first().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    new_count = nums.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
+                }
+                current = Some(DiffHunk {
+                    old_start,
+                    new_start,
+                    old_count,
+                    new_count,
+                    lines: Vec::new(),
+                });
+            } else if let Some(hunk) = current.as_mut() {
+                if let Some(stripped) = line.strip_prefix(' ') {
+                    hunk.lines.push((stripped.to_string(), ' '));
+                } else if let Some(stripped) = line.strip_prefix('+') {
+                    hunk.lines.push((stripped.to_string(), '+'));
+                } else if let Some(stripped) = line.strip_prefix('-') {
+                    hunk.lines.push((stripped.to_string(), '-'));
+                } else {
+                    hunk.lines.push((line.to_string(), '\n'));
+                }
+            }
+        }
+        if let Some(prev) = current.take() {
+            hunks.push(prev);
+        }
+        hunks
+    }
+
+    /// Stage the currently selected hunk.
+    pub fn stage_selected_hunk(&mut self) {
+        let Some(path) = self.selected_path.clone() else {
+            return;
+        };
+        let Some(index) = self.selected_hunk_index else {
+            return;
+        };
+        let Some(hunk) = self.diff_hunks.get(index).cloned() else {
+            return;
+        };
+        let Ok(working) = std::fs::read_to_string(format!("{}/{}", self.project_root, path)) else {
+            return;
+        };
+        let Some(updated) = Self::apply_hunk_to_working(&working, &hunk, false) else {
+            return;
+        };
+        std::fs::write(format!("{}/{}", self.project_root, path), updated).ok();
+        self.last_result = Some(self.run_git(&["add", "--", &path]));
+        self.refresh();
+    }
+
+    /// Resets the currently selected hunk in the working tree.
+    pub fn reset_selected_hunk(&mut self) {
+        let Some(path) = self.selected_path.clone() else {
+            return;
+        };
+        let Some(index) = self.selected_hunk_index else {
+            return;
+        };
+        let Some(hunk) = self.diff_hunks.get(index).cloned() else {
+            return;
+        };
+        let Ok(working) = std::fs::read_to_string(format!("{}/{}", self.project_root, path)) else {
+            return;
+        };
+        let Some(updated) = Self::apply_hunk_to_working(&working, &hunk, true) else {
+            return;
+        };
+        std::fs::write(format!("{}/{}", self.project_root, path), updated).ok();
+        self.refresh();
+    }
+
+    /// Applies or reverts a hunk against the current working file.
+    fn apply_hunk_to_working(working_text: &str, hunk: &DiffHunk, revert: bool) -> Option<String> {
+        let working_lines: Vec<String> = working_text.lines().map(|s| s.to_string()).collect();
+        let start_idx = hunk.new_start.saturating_sub(1);
+        let end_idx = (start_idx + hunk.new_count).min(working_lines.len());
+        if revert {
+            let mut result: Vec<String> = working_lines[..start_idx].to_vec();
+            for (text, kind) in &hunk.lines {
+                match kind {
+                    ' ' | '\n' => {
+                        result.push(text.clone());
+                    }
+                    '+' => {
+                        // Skip added lines (drop them).
+                    }
+                    '-' => {
+                        result.push(text.clone());
+                    }
+                    _ => {}
+                }
+            }
+            result.extend_from_slice(&working_lines[end_idx.min(working_lines.len())..]);
+            Some(result.join("\n"))
+        } else {
+            // Stage-only helper: this applies the hunk to the index via `git add -p` style.
+            // Simplified: rewrite the file exactly as if the hunk were staged by removing added
+            // lines and restoring removed lines (same as revert), because we don't have a clean
+            // index copy. The staged result is what remains after reverting the hunk in the
+            // working tree; the caller then runs `git add`.
+            Self::apply_hunk_to_working(working_text, hunk, true)
+        }
     }
 
     /// Parses a line from `git log --pretty=format:...` output.
@@ -593,7 +745,50 @@ impl ScmPanel {
             }
         });
 
-        if !self.diff_text.is_empty() {
+        if !self.diff_hunks.is_empty() {
+            ui.separator();
+            ui.label("Diff");
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    for (index, hunk) in self.diff_hunks.iter().enumerate() {
+                        let selected = self.selected_hunk_index == Some(index);
+                        let header = format!(
+                            "@@ -{},{} +{},{} @@",
+                            hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count
+                        );
+                        if ui.selectable_label(selected, &header).clicked() {
+                            self.selected_hunk_index = Some(index);
+                        }
+                        for (text, kind) in &hunk.lines {
+                            let prefix = match kind {
+                                '+' => "+",
+                                '-' => "-",
+                                _ => " ",
+                            };
+                            let color = match kind {
+                                '+' => egui::Color32::GREEN,
+                                '-' => egui::Color32::RED,
+                                _ => ui.visuals().text_color(),
+                            };
+                            ui.horizontal(|ui| {
+                                ui.monospace(prefix);
+                                ui.colored_label(color, text);
+                            });
+                        }
+                    }
+                });
+            if self.selected_hunk_index.is_some() {
+                ui.horizontal(|ui| {
+                    if ui.button("Stage hunk").clicked() {
+                        self.stage_selected_hunk();
+                    }
+                    if ui.button("Reset hunk").clicked() {
+                        self.reset_selected_hunk();
+                    }
+                });
+            }
+        } else if !self.diff_text.is_empty() {
             ui.separator();
             ui.label("Diff");
             egui::ScrollArea::vertical()

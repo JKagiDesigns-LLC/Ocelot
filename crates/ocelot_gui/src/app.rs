@@ -969,6 +969,16 @@ impl OcelotApp {
             });
         }
 
+        if self.show_scm {
+            egui::SidePanel::left("scm_panel")
+                .default_width(280.0)
+                .show_inside(ui, |ui| {
+                    if let Some(scm) = self.scm_panel.as_mut() {
+                        scm.ui(ui);
+                    }
+                });
+        }
+
         if self.show_outline {
             egui::SidePanel::left("outline_panel")
                 .default_width(200.0)
