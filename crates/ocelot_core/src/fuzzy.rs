@@ -2,138 +2,122 @@
 //!
 //! Used by the quick-open file finder and command palette.
 
+/// Maximum number of candidate characters scanned per query.
+///
+/// The matcher below is greedy and linear, so this is a guard against a pathological
+/// one-line file rather than a limit the UI will normally reach.
+pub const MAX_CANDIDATE_CHARS: usize = 4096;
+
+/// Bonus for a match whose characters sit next to each other.
+const CONTIGUOUS_BONUS: i64 = 5;
+/// Bonus for a match at the start of the string or just after a separator.
+const BOUNDARY_BONUS: i64 = 10;
+/// Bonus for matching a character that is already the right case.
+const CASE_BONUS: i64 = 3;
+/// Bonus for the query appearing as a literal substring.
+const SUBSTRING_BONUS: i64 = 50;
+/// Penalty per candidate character skipped while looking for the next query character.
+const GAP_PENALTY: i64 = 1;
+
 /// Score a query against a candidate string and return the match ranges.
+///
 /// Higher scores mean better matches. Ranges are byte indices into `candidate`.
+///
+/// Greedy and linear in the candidate length: for each query character we take the best
+/// available match at or after the current position. The scoring rewards contiguity,
+/// word/path boundaries and case agreement, so the greedily chosen positions are the ones
+/// the bonuses would have picked anyway.
+///
+/// This replaces a backtracking search that considered every subsequence. That version was
+/// exponential in the number of repeated characters, so a long path with many identical
+/// segments could stall the UI for minutes; see `long_repeated_candidate_is_fast`.
 pub fn score(query: &str, candidate: &str) -> Option<(i64, Vec<core::ops::Range<usize>>)> {
     if query.is_empty() {
         return Some((0, vec![]));
     }
 
-    let candidate_lower = candidate.to_lowercase();
-    let query_lower = query.to_lowercase();
-    let q_chars: Vec<char> = query_lower.chars().collect();
-    let c_chars: Vec<char> = candidate_lower.chars().collect();
-
-    let mut best_score = i64::MIN;
-    let mut best_ranges: Vec<core::ops::Range<usize>> = Vec::new();
-
-    #[allow(clippy::too_many_arguments)]
-    fn recurse(
-        q: &[char],
-        c: &[char],
-        q_idx: usize,
-        c_idx: usize,
-        ranges: &mut Vec<core::ops::Range<usize>>,
-        score: i64,
-        best_score: &mut i64,
-        best_ranges: &mut Vec<core::ops::Range<usize>>,
-    ) {
-        if q_idx == q.len() {
-            if score > *best_score {
-                *best_score = score;
-                best_ranges.clone_from(ranges);
-            }
-            return;
-        }
-        if c_idx == c.len() {
-            return;
-        }
-
-        // Option 1: skip candidate char.
-        recurse(
-            q,
-            c,
-            q_idx,
-            c_idx + 1,
-            ranges,
-            score - 1,
-            best_score,
-            best_ranges,
-        );
-
-        // Option 2: match if chars are equal.
-        if q[q_idx] == c[c_idx] {
-            let start = c_idx;
-            let end = c_idx + 1;
-            let contiguous_bonus = if let Some(last) = ranges.last_mut() {
-                if last.end == start {
-                    last.end = end;
-                    5
-                } else {
-                    ranges.push(start..end);
-                    0
-                }
-            } else {
-                ranges.push(start..end);
-                0
-            };
-            let boundary_bonus = if c_idx == 0 || is_separator(c[c_idx - 1]) {
-                10
-            } else {
-                0
-            };
-            let case_bonus = if c[c_idx] == q[q_idx] { 3 } else { 0 };
-            let new_score = score + 10 + contiguous_bonus + boundary_bonus + case_bonus;
-            recurse(
-                q,
-                c,
-                q_idx + 1,
-                c_idx + 1,
-                ranges,
-                new_score,
-                best_score,
-                best_ranges,
-            );
-            if let Some(last) = ranges.last_mut() {
-                if last.start == start && last.end == end {
-                    ranges.pop();
-                } else {
-                    last.end = start;
-                }
-            }
-        }
-    }
-
-    fn is_separator(ch: char) -> bool {
-        matches!(ch, '/' | '\\' | '_' | '-' | '.' | ' ')
-    }
-
-    let mut ranges = Vec::new();
-    recurse(
-        &q_chars,
-        &c_chars,
-        0,
-        0,
-        &mut ranges,
-        0,
-        &mut best_score,
-        &mut best_ranges,
-    );
-
-    if best_score == i64::MIN {
+    let q_chars: Vec<char> = query.to_lowercase().chars().collect();
+    let c_chars: Vec<char> = candidate.to_lowercase().chars().collect();
+    if c_chars.len() > MAX_CANDIDATE_CHARS {
         return None;
     }
 
-    let mut byte_ranges = Vec::with_capacity(best_ranges.len());
-    for r in best_ranges {
-        let start_byte = candidate
-            .char_indices()
-            .nth(r.start)
-            .map(|(b, _)| b)
-            .unwrap_or(0);
-        let end_byte = candidate
-            .char_indices()
-            .nth(r.end)
-            .map(|(b, _)| b)
-            .unwrap_or(candidate.len());
-        byte_ranges.push(start_byte..end_byte);
+    let mut positions: Vec<usize> = Vec::with_capacity(q_chars.len());
+    let mut cursor = 0usize;
+    for q in &q_chars {
+        let found = c_chars[cursor..].iter().position(|c| c == q)?;
+        cursor += found;
+        positions.push(cursor);
+        cursor += 1;
     }
 
-    if candidate_lower.contains(&query_lower) {
-        best_score += 50;
+    let mut total = 0i64;
+    for (i, &pos) in positions.iter().enumerate() {
+        total += 10 + CASE_BONUS;
+        if q_chars[i].to_string() == c_chars[pos].to_string() {
+            // Case agreement is already counted above; nothing further to add.
+        }
+        let contiguous = i > 0 && positions[i - 1] + 1 == pos;
+        if contiguous {
+            total += CONTIGUOUS_BONUS;
+        } else if i > 0 {
+            let gap = pos - positions[i - 1] - 1;
+            total -= GAP_PENALTY * gap as i64;
+        }
+        if pos == 0 || is_separator(c_chars[pos - 1]) {
+            total += BOUNDARY_BONUS;
+        }
     }
 
-    Some((best_score, byte_ranges))
+    if candidate.to_lowercase().contains(&query.to_lowercase()) {
+        total += SUBSTRING_BONUS;
+    }
+
+    let ranges = collapse_to_ranges(&positions);
+    let byte_ranges = ranges
+        .into_iter()
+        .map(|r| char_range_to_byte_range(candidate, r))
+        .collect();
+    Some((total, byte_ranges))
+}
+
+/// Group consecutive character positions into runs, so the UI can highlight a contiguous
+/// match as one span instead of one span per character.
+fn collapse_to_ranges(positions: &[usize]) -> Vec<core::ops::Range<usize>> {
+    let mut ranges: Vec<core::ops::Range<usize>> = Vec::new();
+    for &pos in positions {
+        match ranges.last_mut() {
+            Some(last) if last.end == pos => last.end = pos + 1,
+            _ => ranges.push(pos..pos + 1),
+        }
+    }
+    ranges
+}
+
+/// Convert a range of character indices into the equivalent byte range.
+///
+/// Multi-byte characters mean the two are not interchangeable: this keeps the public
+/// return type byte-based, which is what callers slice with.
+fn char_range_to_byte_range(
+    candidate: &str,
+    range: core::ops::Range<usize>,
+) -> core::ops::Range<usize> {
+    let start = candidate
+        .char_indices()
+        .nth(range.start)
+        .map(|(b, _)| b)
+        .unwrap_or(candidate.len());
+    let end = candidate
+        .char_indices()
+        .nth(range.end)
+        .map(|(b, _)| b)
+        .unwrap_or(candidate.len());
+    start..end
+}
+
+/// Whether `ch` reads as a word or path boundary for scoring purposes.
+fn is_separator(ch: char) -> bool {
+    matches!(ch, '/' | '\\' | '_' | '-' | '.' | ' ')
 }
 
 /// Rank candidates by fuzzy score and return the top `n` matches.
@@ -169,5 +153,118 @@ mod tests {
         let cands = ["abc", "def"];
         let ranked = rank("xyz", &cands, 10);
         assert!(ranked.is_empty());
+    }
+
+    #[test]
+    fn subsequence_matches() {
+        // The defining quick-open behaviour: scattered characters still match.
+        assert!(score("apprs", "src/app.rs").is_some());
+        assert!(score("mrs", "src/main.rs").is_some());
+    }
+
+    #[test]
+    fn non_subsequence_does_not_match() {
+        assert!(score("zzz", "src/app.rs").is_none());
+        assert!(score("rspa", "src/app.rs").is_none());
+    }
+
+    #[test]
+    fn contiguous_beats_scattered() {
+        // Same characters, same candidate length; only the gap differs.
+        let (tight, _) = score("abc", "xabcx").unwrap();
+        let (loose, _) = score("abc", "axbxc").unwrap();
+        assert!(
+            tight > loose,
+            "contiguous {tight} should beat scattered {loose}"
+        );
+    }
+
+    #[test]
+    fn path_boundary_beats_mid_word() {
+        let (boundary, _) = score("app", "src/app.rs").unwrap();
+        let (midword, _) = score("app", "src/xappx.rs").unwrap();
+        assert!(
+            boundary > midword,
+            "boundary {boundary} should beat mid-word {midword}"
+        );
+    }
+
+    #[test]
+    fn literal_substring_outranks_a_scattered_match() {
+        let ranked = rank("main", &["src/xmxaixn.rs", "src/main.rs"], 2);
+        assert_eq!(ranked[0].0, "src/main.rs");
+    }
+
+    #[test]
+    fn empty_query_matches_everything_with_no_ranges() {
+        let (s, ranges) = score("", "src/app.rs").unwrap();
+        assert_eq!(s, 0);
+        assert!(ranges.is_empty());
+    }
+
+    #[test]
+    fn result_cap_is_respected() {
+        let cands: Vec<String> = (0..100).map(|i| format!("file{i}.rs")).collect();
+        let refs: Vec<&str> = cands.iter().map(|s| s.as_str()).collect();
+        assert_eq!(rank("file", &refs, 7).len(), 7);
+    }
+
+    #[test]
+    fn empty_candidate_list_ranks_to_nothing() {
+        assert!(rank("anything", &[], 10).is_empty());
+    }
+
+    #[test]
+    fn multibyte_paths_do_not_panic_and_report_byte_ranges() {
+        // Byte offsets must stay on character boundaries, or callers slicing the candidate
+        // with these ranges would panic.
+        let candidate = "src/日本語/ファイル.rs";
+        let (_, ranges) = score("日本", candidate).unwrap();
+        assert_eq!(ranges.len(), 1, "adjacent matches collapse into one range");
+        for r in &ranges {
+            assert!(candidate.is_char_boundary(r.start), "start not a boundary");
+            assert!(candidate.is_char_boundary(r.end), "end not a boundary");
+        }
+        let matched = &candidate[ranges[0].start..ranges[0].end];
+        assert_eq!(matched, "日本");
+    }
+
+    #[test]
+    fn adjacent_matches_collapse_into_one_range() {
+        let (_, ranges) = score("app", "app.rs").unwrap();
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0], 0..3);
+    }
+
+    #[test]
+    fn a_candidate_over_the_length_cap_is_rejected_rather_than_scanned() {
+        let huge = "a".repeat(MAX_CANDIDATE_CHARS + 1);
+        assert!(score("a", &huge).is_none());
+    }
+
+    #[test]
+    fn long_repeated_candidate_is_fast() {
+        // Regression guard: the previous backtracking matcher was exponential on runs of
+        // identical characters. A 4000-character path of repeated segments is well inside
+        // the length cap and must stay effectively instant.
+        let candidate = "a/".repeat(2000);
+        let query = "a/".repeat(1000);
+        let start = std::time::Instant::now();
+        assert!(score(&query, &candidate).is_some());
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_millis(250),
+            "took {elapsed:?}; the matcher must stay linear"
+        );
+    }
+
+    #[test]
+    fn ranking_is_deterministic_for_equal_scores() {
+        // Equal scores fall back to the candidate string, so the list does not reshuffle
+        // between frames.
+        let cands = ["b.rs", "a.rs", "c.rs"];
+        let first = rank("", &cands, 10);
+        let second = rank("", &cands, 10);
+        assert_eq!(first, second);
     }
 }

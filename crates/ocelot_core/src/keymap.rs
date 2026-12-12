@@ -148,6 +148,16 @@ impl VscodeKeymap {
                     context: None,
                     action: Action::Command("workbench.action.quit".to_string()),
                 },
+                // Ctrl+P opens the quick-open file finder, matching VS Code. Shift+Ctrl+P
+                // stays the command palette. The two were collapsed into a single binding
+                // here, which left `workbench.action.quickOpen` -- and so the whole
+                // file-finder UI -- unreachable from the keyboard.
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 'p')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("workbench.action.quickOpen".to_string()),
+                },
                 KeyBinding {
                     keys: vec![KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, 'p')],
                     when: None,
@@ -423,6 +433,67 @@ mod tests {
                 "workbench.action.files.openFile".to_string()
             ))
         );
+    }
+
+    fn vscode() -> Keymap {
+        let mut km = Keymap::new();
+        km.load(VscodeKeymap::new().bindings);
+        km
+    }
+
+    fn action_of(km: &mut Keymap, chord: KeyChord) -> Option<String> {
+        match km.handle_key(chord, InputMode::Insert) {
+            Some(Action::Command(name)) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn ctrl_p_opens_the_quick_open_file_finder() {
+        // Ctrl+P must reach the file finder, not the command palette: the two were
+        // collapsed into one binding, which left the finder's UI unreachable.
+        let mut km = vscode();
+        assert_eq!(
+            action_of(&mut km, KeyChord::with_modifier(KeyCode::Ctrl, 'p')).as_deref(),
+            Some("workbench.action.quickOpen")
+        );
+    }
+
+    #[test]
+    fn shift_ctrl_p_still_opens_the_command_palette() {
+        let mut km = vscode();
+        let chord = KeyChord::two_modifiers(KeyCode::Ctrl, KeyCode::Shift, 'p');
+        assert_eq!(
+            action_of(&mut km, chord).as_deref(),
+            Some("workbench.action.showCommands")
+        );
+    }
+
+    #[test]
+    fn binding_ctrl_p_left_the_other_ctrl_shortcuts_alone() {
+        // An early `return` on any Ctrl chord would swallow these; assert the siblings of
+        // Ctrl+P still resolve, so a future edit cannot reintroduce that regression.
+        for (chord, expected) in [
+            (
+                KeyChord::with_modifier(KeyCode::Ctrl, 's'),
+                "workbench.action.files.save",
+            ),
+            (
+                KeyChord::with_modifier(KeyCode::Ctrl, 'o'),
+                "workbench.action.files.openFile",
+            ),
+            (
+                KeyChord::with_modifier(KeyCode::Ctrl, 'n'),
+                "workbench.action.files.newUntitledFile",
+            ),
+        ] {
+            let mut km = vscode();
+            assert_eq!(
+                action_of(&mut km, chord).as_deref(),
+                Some(expected),
+                "Ctrl chord {expected} must not be shadowed"
+            );
+        }
     }
 
     #[test]
