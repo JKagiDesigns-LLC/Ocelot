@@ -211,6 +211,12 @@ impl VscodeKeymap {
                     context: None,
                     action: Action::Command("workbench.action.debug.start".to_string()),
                 },
+                KeyBinding {
+                    keys: vec![KeyChord::with_modifier(KeyCode::Ctrl, 'b')],
+                    when: None,
+                    context: None,
+                    action: Action::Command("ocelot.action.toggleBlameGutter".to_string()),
+                },
             ],
         }
     }

@@ -108,6 +108,9 @@ pub struct OcelotApp {
     show_signature_help: bool,
     signature_label: String,
     signature_doc: String,
+    // Inline blame gutter
+    show_blame_gutter: bool,
+    blame_annotations: Vec<(usize, String)>,
     // Notifications / output
     notifications: Vec<(String, std::time::Instant)>,
     show_output: bool,
@@ -348,6 +351,8 @@ impl OcelotApp {
             show_signature_help: false,
             signature_label: String::new(),
             signature_doc: String::new(),
+            show_blame_gutter: false,
+            blame_annotations: Vec::new(),
             notifications: Vec::new(),
             show_output: false,
             output_lines: Vec::new(),
@@ -1188,6 +1193,9 @@ impl OcelotApp {
             self.render_tab_bar_for_pane(ui, pane_index);
             self.render_code_lenses(ui);
             egui::ScrollArea::vertical().show(ui, |ui| {
+                if pane_index == self.active_pane {
+                    self.render_blame_gutter(ui);
+                }
                 let active_text = if let Some((_, b)) =
                     self.open_files.get_mut(self.panes[pane_index].tab_index)
                 {
@@ -1621,6 +1629,10 @@ impl OcelotApp {
                             }
                         }
                     }
+                    "ocelot.action.toggleBlameGutter" => {
+                        self.show_blame_gutter = !self.show_blame_gutter;
+                        self.refresh_blame_gutter();
+                    }
                     "ocelot.action.refreshScm" => {
                         if let Some(scm) = self.scm_panel.as_mut() {
                             scm.refresh();
@@ -1800,6 +1812,7 @@ impl OcelotApp {
             ),
             ("Open Settings", "workbench.action.openSettings"),
             ("Show Extensions", "workbench.view.extensions"),
+            ("Toggle Blame Gutter", "ocelot.action.toggleBlameGutter"),
         ];
         let available: Vec<&(&str, &str)> = commands
             .iter()
@@ -2620,6 +2633,87 @@ impl OcelotApp {
             }
         } else {
             self.extension_install_status = "No marketplace registry configured".to_string();
+        }
+    }
+
+    fn refresh_blame_gutter(&mut self) {
+        self.blame_annotations.clear();
+        if !self.show_blame_gutter {
+            return;
+        }
+        let Some(root) = self.workspace_root.as_ref() else {
+            return;
+        };
+        let path = self
+            .open_files
+            .get(self.panes[self.active_pane].tab_index)
+            .map(|(p, _)| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if path.is_empty() {
+            return;
+        }
+        let output = std::process::Command::new("git")
+            .args(["blame", "--porcelain", "-L", "1,200", "--", &path])
+            .current_dir(root)
+            .output();
+        let Ok(output) = output else {
+            self.status = "Git blame failed".to_string();
+            return;
+        };
+        if !output.status.success() {
+            self.status = format!(
+                "Git blame error: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut line_no = 0usize;
+        let mut current_author = String::new();
+        for raw in text.lines() {
+            if raw.starts_with('\t') {
+                line_no += 1;
+                if line_no <= 200 {
+                    let author = current_author.clone();
+                    self.blame_annotations.push((
+                        line_no,
+                        format!("{} {}", &author[..author.len().min(8)], author),
+                    ));
+                }
+            } else if let Some(author) = raw.strip_prefix("author ") {
+                current_author = author.to_string();
+            }
+        }
+        self.status = format!("Blame gutter: {} annotations", self.blame_annotations.len());
+    }
+
+    fn render_blame_gutter(&mut self, ui: &mut egui::Ui) {
+        if !self.show_blame_gutter || self.blame_annotations.is_empty() {
+            return;
+        }
+        let font_id = egui::FontId::monospace(12.0);
+        let row_height = ui.fonts(|f| f.row_height(&font_id));
+        let available_width = ui.available_width();
+        let max_text_width = available_width * 0.25;
+        let space_width = ui.fonts(|f| f.glyph_width(&font_id, ' '));
+        for &(line_no, ref author) in &self.blame_annotations {
+            let y = row_height * (line_no.saturating_sub(1) as f32);
+            let short = &author[..author.len().min(24)];
+            let size = space_width * short.len() as f32;
+            let width = size.min(max_text_width);
+            let rect = egui::Rect::from_min_size(
+                ui.min_rect().left_top() + egui::vec2(available_width - width, y),
+                egui::vec2(width, row_height),
+            );
+            if ui.is_rect_visible(rect) {
+                ui.painter().text(
+                    rect.right_center(),
+                    egui::Align2::RIGHT_CENTER,
+                    short,
+                    font_id.clone(),
+                    ui.visuals().weak_text_color(),
+                );
+            }
         }
     }
 

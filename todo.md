@@ -278,5 +278,5 @@ Done earlier today:
 - [x] 5. Bracket pair colorization
 - [x] 6. Vim macro recording
 - [x] 7. Real SFTP remote files
-- [~] 8. Extension activation events + contribution points
-- [ ] 9. Inline blame gutter
+- [x] 8. Extension activation events + contribution points
+- [~] 9. Inline blame gutter
