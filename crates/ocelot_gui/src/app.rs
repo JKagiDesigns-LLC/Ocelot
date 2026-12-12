@@ -8,6 +8,7 @@ use ocelot_core::{
     VimKeymap, VscodeKeymap,
 };
 use ocelot_extension_host::Registry;
+use regex::RegexBuilder;
 
 use crate::ai_worker::AiWorker;
 use crate::lsp_worker::LspWorker;
@@ -51,6 +52,9 @@ pub struct OcelotApp {
     show_global_search: bool,
     global_search_query: String,
     global_search_results: Vec<(std::path::PathBuf, usize, String)>,
+    global_search_regex: bool,
+    global_search_case_sensitive: bool,
+    global_search_use_ripgrep: bool,
     // Terminal panel fields
     show_terminal: bool,
     terminal_output: Vec<String>,
@@ -275,6 +279,9 @@ impl OcelotApp {
             show_global_search: false,
             global_search_query: String::new(),
             global_search_results: Vec::new(),
+            global_search_regex: false,
+            global_search_case_sensitive: false,
+            global_search_use_ripgrep: true,
             // Terminal panel fields
             show_terminal: false,
             terminal_output: Vec::new(),
@@ -1253,6 +1260,11 @@ impl OcelotApp {
                 self.run_global_search();
             }
         });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.global_search_regex, "Regex");
+            ui.checkbox(&mut self.global_search_case_sensitive, "Case sensitive");
+            ui.checkbox(&mut self.global_search_use_ripgrep, "Use ripgrep");
+        });
         ui.separator();
         egui::ScrollArea::vertical()
             .max_height(400.0)
@@ -1272,12 +1284,42 @@ impl OcelotApp {
         if self.global_search_query.is_empty() {
             return;
         }
-        let query = self.global_search_query.to_lowercase();
+
+        if self.global_search_use_ripgrep {
+            if let Some(root) = self.workspace_root.clone() {
+                self.run_ripgrep_search(&root);
+                return;
+            }
+        }
+
+        let pattern = if self.global_search_regex {
+            match RegexBuilder::new(&self.global_search_query)
+                .case_insensitive(!self.global_search_case_sensitive)
+                .build()
+            {
+                Ok(re) => Some(re),
+                Err(_) => {
+                    self.status = "Invalid regex".to_string();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+
         let paths = self.tree_panel.tree.all_file_paths();
         for path in paths {
             if let Ok(text) = std::fs::read_to_string(&path) {
                 for (i, line) in text.lines().enumerate() {
-                    if line.to_lowercase().contains(&query) {
+                    let matched = if let Some(ref re) = pattern {
+                        re.is_match(line)
+                    } else if self.global_search_case_sensitive {
+                        line.contains(&self.global_search_query)
+                    } else {
+                        line.to_lowercase()
+                            .contains(&self.global_search_query.to_lowercase())
+                    };
+                    if matched {
                         let preview = if line.len() > 80 {
                             format!("{}...", &line[..80])
                         } else {
@@ -1288,6 +1330,52 @@ impl OcelotApp {
                     }
                 }
             }
+        }
+        self.status = format!(
+            "Global search found {} results",
+            self.global_search_results.len()
+        );
+    }
+
+    fn run_ripgrep_search(&mut self, root: &std::path::Path) {
+        let mut cmd = std::process::Command::new("rg");
+        cmd.arg("--line-number")
+            .arg("--with-filename")
+            .arg("--no-heading")
+            .arg("--color=never");
+        if !self.global_search_case_sensitive {
+            cmd.arg("-i");
+        }
+        if self.global_search_regex {
+            cmd.arg("-e");
+        } else {
+            cmd.arg("-F");
+        }
+        cmd.arg(&self.global_search_query).current_dir(root);
+        let output = match cmd.output() {
+            Ok(out) => out,
+            Err(_) => {
+                self.status = "ripgrep not available; falling back".to_string();
+                self.global_search_use_ripgrep = false;
+                self.run_global_search();
+                return;
+            }
+        };
+        if !output.status.success() {
+            self.status = "ripgrep search returned no results".to_string();
+            return;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            let mut parts = line.splitn(3, ':');
+            let file = parts.next().unwrap_or("");
+            let line_no = parts
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            let preview = parts.next().unwrap_or("").to_string();
+            self.global_search_results
+                .push((root.join(file), line_no, preview));
         }
         self.status = format!(
             "Global search found {} results",

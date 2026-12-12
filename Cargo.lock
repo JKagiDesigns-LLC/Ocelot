@@ -2559,6 +2559,7 @@ dependencies = [
  "ocelot_debug",
  "ocelot_extension_host",
  "ocelot_lsp",
+ "regex",
  "reqwest 0.13.5",
  "rfd",
  "serde_json",
