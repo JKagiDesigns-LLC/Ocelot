@@ -377,6 +377,8 @@ mod tests {
                 source: "local".to_string(),
                 imported_at: "2026-01-01T00:00:00Z".to_string(),
             },
+            activation_events: Vec::new(),
+            contributes: None,
         }
     }
 

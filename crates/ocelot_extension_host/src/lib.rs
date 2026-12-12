@@ -18,7 +18,10 @@ pub mod sandbox;
 pub mod vscode_api;
 
 pub use marketplace::{MarketplaceError, Registry, RegistryManifest, SearchResult};
-pub use ocx::{import, read_manifest, ExtensionManifest, OcxError, Provenance};
+pub use ocx::{
+    import, read_manifest, Contributes, ExtensionCommand, ExtensionKeybinding, ExtensionManifest,
+    ExtensionTheme, OcxError, Provenance,
+};
 pub use sandbox::{HostProcess, Sandbox, SandboxError};
 pub use vscode_api::{commands, languages, window, workspace, TextDocument};
 

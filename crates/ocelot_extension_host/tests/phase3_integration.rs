@@ -87,6 +87,8 @@ fn re_exports_expose_the_phase3_surface() {
                 source: "local".to_string(),
                 imported_at: "2026-01-01T00:00:00Z".to_string(),
             },
+            activation_events: Vec::new(),
+            contributes: None,
         };
 
     let registry =

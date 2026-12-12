@@ -35,6 +35,45 @@ pub struct ExtensionManifest {
     pub version: String,
     /// Provenance entry for the package.
     pub provenance: Provenance,
+    /// Events that trigger activation of the extension.
+    #[serde(default)]
+    pub activation_events: Vec<String>,
+    /// Contributions this extension makes to the workbench.
+    #[serde(default)]
+    pub contributes: Option<Contributes>,
+}
+
+/// Contributions an extension can make to the workbench.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+pub struct Contributes {
+    pub commands: Option<Vec<ExtensionCommand>>,
+    pub themes: Option<Vec<ExtensionTheme>>,
+    pub keybindings: Option<Vec<ExtensionKeybinding>>,
+}
+
+/// A command contributed by an extension.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+pub struct ExtensionCommand {
+    pub command: String,
+    pub title: String,
+    pub category: Option<String>,
+}
+
+/// A theme contributed by an extension.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+pub struct ExtensionTheme {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
+/// A keybinding contributed by an extension.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+pub struct ExtensionKeybinding {
+    pub key: String,
+    pub command: String,
+    #[serde(default)]
+    pub when: Option<String>,
 }
 
 /// Errors produced while reading or validating a package.
@@ -281,10 +320,14 @@ mod tests {
 id = "com.example.hello"
 name = "Hello"
 version = "1.2.3"
+activation_events = ["onCommand:hello.sayHi"]
 
 [provenance]
 source = "marketplace:ocelot-official"
 imported_at = "2026-01-01T00:00:00Z"
+
+[contributes]
+commands = [{ command = "hello.sayHi", title = "Say Hi" }]
 "#;
 
     fn build_zip(entries: &[(&str, &str)]) -> Cursor<Vec<u8>> {
@@ -308,6 +351,12 @@ imported_at = "2026-01-01T00:00:00Z"
         assert_eq!(m.version, "1.2.3");
         assert_eq!(m.provenance.source, "marketplace:ocelot-official");
         assert_eq!(m.provenance.imported_at, "2026-01-01T00:00:00Z");
+        assert!(m
+            .activation_events
+            .contains(&"onCommand:hello.sayHi".to_string()));
+        let commands = m.contributes.unwrap().commands.unwrap();
+        assert_eq!(commands[0].command, "hello.sayHi");
+        assert_eq!(commands[0].title, "Say Hi");
     }
 
     #[test]

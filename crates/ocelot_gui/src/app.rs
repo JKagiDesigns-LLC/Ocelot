@@ -74,6 +74,9 @@ pub struct OcelotApp {
     extension_registry: Option<Registry>,
     extension_search_results: Vec<ocelot_extension_host::SearchResult>,
     extension_install_status: String,
+    contributed_commands: Vec<ocelot_extension_host::ExtensionCommand>,
+    contributed_themes: Vec<ocelot_extension_host::ExtensionTheme>,
+    contributed_keybindings: Vec<ocelot_extension_host::ExtensionKeybinding>,
     // Debug panel fields
     show_debug: bool,
     debug_config: String,
@@ -319,6 +322,9 @@ impl OcelotApp {
             extension_registry: None,
             extension_search_results: Vec::new(),
             extension_install_status: String::new(),
+            contributed_commands: Vec::new(),
+            contributed_themes: Vec::new(),
+            contributed_keybindings: Vec::new(),
             show_debug: false,
             debug_config: String::new(),
             debug_running: false,
@@ -2578,11 +2584,27 @@ impl OcelotApp {
                 ) {
                     Ok(()) => {
                         self.status = format!("Loaded extension: {} v{}", id, manifest.version);
+                        self.register_contributions(&manifest);
                     }
                     Err(e) => self.status = format!("Failed to spawn extension: {e}"),
                 }
             }
             Err(e) => self.status = format!("Invalid .ocx manifest: {e}"),
+        }
+    }
+
+    fn register_contributions(&mut self, manifest: &ocelot_extension_host::ExtensionManifest) {
+        if let Some(contributes) = manifest.contributes.as_ref() {
+            if let Some(commands) = contributes.commands.as_ref() {
+                self.contributed_commands.extend(commands.iter().cloned());
+            }
+            if let Some(themes) = contributes.themes.as_ref() {
+                self.contributed_themes.extend(themes.iter().cloned());
+            }
+            if let Some(keybindings) = contributes.keybindings.as_ref() {
+                self.contributed_keybindings
+                    .extend(keybindings.iter().cloned());
+            }
         }
     }
 
