@@ -7,6 +7,7 @@ pub mod fuzzy;
 pub mod keymap;
 pub mod macros;
 pub mod remote;
+pub mod search;
 pub mod settings;
 pub mod snippets;
 pub mod syntax;
