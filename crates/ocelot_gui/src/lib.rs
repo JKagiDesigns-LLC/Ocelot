@@ -7,6 +7,7 @@ pub mod scm_panel;
 pub mod shell;
 pub mod telemetry;
 pub mod tree_panel;
+pub mod updater;
 
 pub use app::OcelotApp;
 pub use shell::Shell;

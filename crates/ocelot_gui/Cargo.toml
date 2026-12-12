@@ -14,7 +14,7 @@ ocelot_core = { version = "0.1.0", path = "../ocelot_core", default-features = t
 ocelot_extension_host = { version = "0.1.0", path = "../ocelot_extension_host" }
 ocelot_lsp = { version = "0.1.0", path = "../ocelot_lsp" }
 ocelot_debug = { version = "0.1.0", path = "../ocelot_debug" }
-reqwest = { version = "0.13.3", features = ["json"] }
+reqwest = { version = "0.13.3", features = ["json", "blocking"] }
 rfd = "0.17.2"
 serde_json = "1.0.157"
 tokio = { version = "1.53.3", features = ["rt-multi-thread"] }

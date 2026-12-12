@@ -34,6 +34,52 @@ impl Default for TelemetryConfig {
     }
 }
 
+/// Record a crash through a panic hook.
+///
+/// The hook runs on the panicking thread, so it builds the event and hands it to
+/// `record` (a non-blocking channel send) before the process unwinds. Any previous
+/// hook is preserved and invoked first, so existing behaviour is unchanged.
+pub fn install_crash_hook(sender: Sender<TelemetryEvent>) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_string()
+        };
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let _ = sender.send(TelemetryEvent {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            event_type: "app.crash".to_string(),
+            payload: serde_json::json!({
+                "message": message,
+                "location": location,
+            }),
+            user_id: None,
+            session_id: None,
+            platform: Some(std::env::consts::OS.to_string()),
+        });
+        previous(info);
+    }));
+}
+
+/// Build a crash telemetry event without installing a hook (used in tests).
+pub fn crash_event(message: &str, location: &str) -> TelemetryEvent {
+    TelemetryEvent {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        event_type: "app.crash".to_string(),
+        payload: serde_json::json!({ "message": message, "location": location }),
+        user_id: None,
+        session_id: None,
+        platform: Some(std::env::consts::OS.to_string()),
+    }
+}
+
 /// Handle to the background telemetry worker.
 pub struct TelemetryWorker {
     _runtime: tokio::runtime::Runtime,
@@ -59,6 +105,11 @@ impl TelemetryWorker {
     /// Queue a telemetry event. Dropped silently if telemetry is disabled or no endpoint.
     pub fn record(&self, event: TelemetryEvent) {
         let _ = self.request_tx.send(event);
+    }
+
+    /// A clone of the internal sender, for the crash hook.
+    pub fn sender(&self) -> Sender<TelemetryEvent> {
+        self.request_tx.clone()
     }
 }
 
@@ -120,4 +171,28 @@ async fn send_batch(config: &TelemetryConfig, client: &reqwest::Client, events: 
 
     let url = format!("{}/batch", config.endpoint.trim_end_matches('/'));
     let _ = client.post(url).json(&body).send().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crash_event_carries_message_and_location() {
+        let event = crash_event("boom", "src/main.rs:1:1");
+        assert_eq!(event.event_type, "app.crash");
+        assert_eq!(event.payload["message"], "boom");
+        assert_eq!(event.payload["location"], "src/main.rs:1:1");
+        assert!(!event.app_version.is_empty());
+    }
+
+    #[test]
+    fn worker_sender_is_cloneable() {
+        let worker = TelemetryWorker::new(TelemetryConfig {
+            enabled: false,
+            endpoint: String::new(),
+        });
+        let tx = worker.sender();
+        assert!(tx.send(crash_event("x", "y")).is_ok());
+    }
 }

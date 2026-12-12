@@ -82,6 +82,15 @@ pub struct OcelotApp {
     contributed_keybindings: Vec<ocelot_extension_host::ExtensionKeybinding>,
     // Debug panel fields
     show_debug: bool,
+    // Auto-updater
+    update_available: Option<crate::updater::ReleaseInfo>,
+    update_status: String,
+    update_check_pending: bool,
+    update_receiver: Option<
+        std::sync::mpsc::Receiver<
+            Result<Option<crate::updater::ReleaseInfo>, crate::updater::UpdateError>,
+        >,
+    >,
     debug_config: String,
     debug_running: bool,
     debug_status: String,
@@ -348,6 +357,10 @@ impl OcelotApp {
             contributed_themes: Vec::new(),
             contributed_keybindings: Vec::new(),
             show_debug: false,
+            update_available: None,
+            update_status: String::new(),
+            update_check_pending: false,
+            update_receiver: None,
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
@@ -393,6 +406,7 @@ impl OcelotApp {
             highlight_job_sender: None,
             highlight_result_receiver: None,
         };
+        crate::telemetry::install_crash_hook(app.telemetry.sender());
         app.apply_keymap();
         app.apply_theme(ctx);
         app
@@ -763,6 +777,7 @@ impl OcelotApp {
 
         self.poll_highlight_results();
         self.poll_debug_events();
+        self.poll_update_check();
 
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
@@ -1743,6 +1758,9 @@ impl OcelotApp {
                         self.show_blame_gutter = !self.show_blame_gutter;
                         self.refresh_blame_gutter();
                     }
+                    "ocelot.action.checkForUpdates" => {
+                        self.check_for_updates();
+                    }
                     "ocelot.action.refreshScm" => {
                         if let Some(scm) = self.scm_panel.as_mut() {
                             scm.refresh();
@@ -1997,6 +2015,10 @@ impl OcelotApp {
             (
                 "Toggle Blame Gutter".to_string(),
                 "ocelot.action.toggleBlameGutter".to_string(),
+            ),
+            (
+                "Check for Updates".to_string(),
+                "ocelot.action.checkForUpdates".to_string(),
             ),
         ];
         for cmd in &self.contributed_commands {
@@ -3282,6 +3304,61 @@ impl OcelotApp {
         }
     }
 
+    /// Kick off a background update check.
+    fn check_for_updates(&mut self) {
+        if self.update_check_pending {
+            return;
+        }
+        if crate::updater::endpoint().is_none() {
+            self.update_status =
+                "No update endpoint configured (set OCELOT_UPDATE_URL).".to_string();
+            self.status = self.update_status.clone();
+            return;
+        }
+        self.update_check_pending = true;
+        self.update_status = "Checking for updates...".to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = crate::updater::check_for_update(env!("CARGO_PKG_VERSION"));
+            let _ = tx.send(result);
+        });
+        self.update_receiver = Some(rx);
+    }
+
+    /// Drain the update check result, if one has arrived.
+    fn poll_update_check(&mut self) {
+        let Some(rx) = self.update_receiver.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(Some(release))) => {
+                self.update_status = format!("Update available: {}", release.version);
+                self.status = self.update_status.clone();
+                self.update_available = Some(release);
+                self.update_check_pending = false;
+                self.update_receiver = None;
+            }
+            Ok(Ok(None)) => {
+                self.update_status = "Ocelot is up to date.".to_string();
+                self.status = self.update_status.clone();
+                self.update_check_pending = false;
+                self.update_receiver = None;
+            }
+            Ok(Err(e)) => {
+                self.update_status = format!("Update check failed: {e}");
+                self.status = self.update_status.clone();
+                self.update_check_pending = false;
+                self.update_receiver = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.update_status = "Update check failed: worker stopped".to_string();
+                self.update_check_pending = false;
+                self.update_receiver = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
     fn render_debug(&mut self, ui: &mut egui::Ui) {
         egui::SidePanel::right("debug_panel")
             .resizable(true)
@@ -3628,14 +3705,18 @@ impl OcelotApp {
                             .and_then(|e| e.to_str())
                     })
                     .unwrap_or("txt");
-                ui.label(format!(
+                let mut right = format!(
                     "{} | {} | {} lines | {} | {:?}",
                     branch,
                     lang,
                     self.buffer.len_lines(),
                     self.settings.theme,
                     self.input_mode
-                ));
+                );
+                if let Some(release) = &self.update_available {
+                    right.push_str(&format!(" | update {}", release.version));
+                }
+                ui.label(right);
             });
         });
     }

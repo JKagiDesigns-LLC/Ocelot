@@ -290,5 +290,5 @@ Done earlier today:
 - [x] E2E headless screenshot tests in CI
 - [x] Breakpoints/watch UI wired to DAP adapter
 - [x] Full remote workspace: browsable SFTP tree with save-back
-- [~] Tree-sitter grammar packs + language detection
-- [ ] Auto-updater + crash reporting via telemetry
+- [x] Tree-sitter grammar packs + language detection
+- [x] Auto-updater + crash reporting via telemetry
