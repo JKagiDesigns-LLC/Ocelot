@@ -169,21 +169,54 @@ gitlab-release:
       # GitHub release. Publishing a link for a file this job never built would
       # be a dead link, so the list is limited to what dist/ actually contains.
       #
-      # The artifact URL is built explicitly with ?job= because a job-artifact
-      # URL without it only resolves when the artifact name is unique across the
-      # pipeline.
+      # History, so this is not undone by a future "simplification":
       #
-      # The ref is CI_DEFAULT_BRANCH, NOT CI_COMMIT_SHA. This is load-bearing and
-      # was the difference between a working download and a 404: the raw artifact
-      # endpoint does not resolve a pinned commit SHA for this project, while the
-      # branch ref does. It also means the link always serves the newest build on
-      # the branch rather than freezing at the commit that created the release,
-      # which is what a rolling `continuous` release should mean.
+      # The original version of this job pointed the release asset at
+      #   /-/jobs/artifacts/${CI_DEFAULT_BRANCH}/raw/dist/<file>?job=package-linux
+      # That made the download work at all (before this job existed the project had
+      # zero releases, so every permalink 404'd), and its comment claimed the branch
+      # ref "always serves the newest build". That claim is FALSE. Measured on
+      # 2026-12-12, with four successful package-linux jobs on main, the branch-ref
+      # URL served the OLDEST one: 11,134,868 bytes, while the newest job's own
+      # artifact was 11,339,428. Every public form of that URL behaved the same way
+      # (`/-/jobs/artifacts/...` and `/api/v4/projects/.../jobs/artifacts/...`), and
+      # pinning a SHA or a job id instead simply 404s.
+      #
+      # So the URL must name the build, not a moving ref.
+      #
+      # Upload each file to the Generic Package Registry under a version that
+      # names THIS commit, then point the release asset at that exact version.
+      #
+      # Why not the job-artifact URL this job used before: that URL resolves the
+      # ref CI_DEFAULT_BRANCH to "the" package-linux artifact, and GitLab was
+      # observed serving a job from four pipelines earlier -- a 200 with a valid
+      # tarball that simply did not contain the current code. Verified 2026-12-12:
+      # the branch-ref URL returned 11,134,868 bytes while the newest job's own
+      # artifact was 11,339,428. A download that works but ships a stale binary is
+      # the exact failure the user reported, so the link must name the build.
+      #
+      # The registry URL is version-exact and immutable: the version contains the
+      # commit SHA, so it can never be re-pointed at a different build.
+      #
+      # Uploading needs the api scope, hence RELEASE_TOKEN rather than the job
+      # token. Re-running a pipeline for the same commit overwrites the same
+      # version, which is idempotent and keeps the asset address stable.
+      : "${RELEASE_TOKEN:?RELEASE_TOKEN must be set as a masked CI/CD variable with api scope}"
       assets='[]'
+      registry="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/ocelot"
       for f in dist/ocelot-*.tar.gz; do
         [ -f "$f" ] || continue
         base=$(basename "$f")
-        url="${CI_PROJECT_URL}/-/jobs/artifacts/${CI_DEFAULT_BRANCH}/raw/${f}?job=package-linux"
+        version="0.0.0-${CI_COMMIT_SHA}"
+        up="${registry}/${version}/${base}"
+        code=$(curl -sS -o /tmp/upload.out -w '%{http_code}' --max-time 300 \
+          --header "PRIVATE-TOKEN: ${RELEASE_TOKEN}" \
+          --upload-file "$f" "$up")
+        case "$code" in
+          201|200) echo "uploaded: ${base} (${version})" ;;
+          *) echo "ERROR: uploading ${base} failed (HTTP ${code})" >&2; cat /tmp/upload.out >&2; exit 1 ;;
+        esac
+        url="${registry}/${version}/${base}"
         assets=$(printf '%s' "$assets" | jq -c \
           --arg n "$base" --arg u "$url" \
           '. + [{name: $n, url: $u, type: "package", direct_asset_path: ("/" + $n)}]')
@@ -252,17 +285,34 @@ gitlab-release:
       # non-zero exit from after_script and would report the job green -- which
       # is exactly how the previous version of this job "succeeded" while every
       # download URL 404'd.
+      # Compare CHECKSUMS, not just status codes.
+      #
+      # A 200 alone is not enough: the branch-ref artifact URL used to answer 200
+      # with a tarball from an older pipeline, so an existence check passed while
+      # the download shipped stale code. Hashing both the file this pipeline built
+      # and the file the public URL actually serves is what catches that.
       if [ -n "${CI_COMMIT_TAG:-}" ]; then TAG="$CI_COMMIT_TAG"; else TAG="continuous"; fi
       FAILED=0
       for f in dist/ocelot-*.tar.gz; do
         [ -f "$f" ] || continue
-        url="${CI_PROJECT_URL}/-/releases/permalink/latest/downloads/$(basename "$f")"
-        code=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 30 "$url" || echo "000")
-        echo "verify ${code} ${url}"
-        [ "$code" = "200" ] || FAILED=1
+        base=$(basename "$f")
+        url="${CI_PROJECT_URL}/-/releases/permalink/latest/downloads/${base}"
+        code=$(curl -s -o /tmp/served.bin -w '%{http_code}' -L --max-time 120 "$url" || echo "000")
+        want=$(sha256sum "$f" | cut -d' ' -f1)
+        got=$(sha256sum /tmp/served.bin 2>/dev/null | cut -d' ' -f1 || echo none)
+        echo "verify ${code} want=${want} got=${got} ${url}"
+        if [ "$code" != "200" ]; then
+          echo "ERROR: ${base} does not resolve (HTTP ${code}); the download URL is broken." >&2
+          FAILED=1
+        elif [ "$want" != "$got" ]; then
+          echo "ERROR: ${base} resolves but the served file differs from the build." >&2
+          echo "       want ${want}" >&2
+          echo "       got  ${got}" >&2
+          FAILED=1
+        fi
       done
       if [ "$FAILED" != "0" ]; then
-        echo "ERROR: a published release asset does not resolve; the download URL is broken." >&2
+        echo "ERROR: published release assets are broken or stale." >&2
         exit 1
       fi
-      echo "all release assets resolve"
+      echo "all release assets resolve and match this build"
