@@ -145,7 +145,7 @@ github-mirror:
 # release.yml), so both hosts agree on what "latest" means for a given commit.
 gitlab-release:
   stage: deploy
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  image: alpine:3.20
   needs:
     - job: package-linux
       artifacts: true
@@ -195,40 +195,57 @@ gitlab-release:
         exit 1
       fi
 
-      # A release cannot simply be re-created: `create` 409s once the tag has one,
-      # which is the normal case for the rolling `continuous` tag, since every push
-      # to the default branch republishes it. `release-cli update` is not an option
-      # either -- it accepts no --assets-link flag at all (verified against 0.24.0),
-      # so updating would leave the previous build's asset links in place and the
-      # download would silently serve a stale binary.
+      # Publishing is POST-then-PUT, not release-cli, for two reasons found by
+      # running it:
       #
-      # Deleting first is therefore the only path that guarantees this release's
-      # asset links are the ones just built. Recreating also drops the old tag ref,
-      # so the tag is re-pointed at the current commit.
+      #   * release-cli create 409s once the tag already has a release, and the
+      #     rolling `continuous` tag gets one on every push to the default branch.
+      #   * release-cli update cannot be the fallback: it accepts no --assets-link
+      #     flag at all in 0.24.0, so the release would keep the previous build's
+      #     links and quietly serve a stale binary.
       #
-      # A 404 here means "no release yet", which is the first run and is fine; any
-      # other failure is real and must not be swallowed.
+      # The API's PUT does accept assets.links and replaces them wholesale, so a
+      # single update path is idempotent: create on the first run, update after.
+      # That removes the need to delete anything -- which matters, because
+      # CI_JOB_TOKEN is refused permission to delete a release (403), so a
+      # delete-based approach cannot work from CI at all.
+      #
+      # RELEASE_TOKEN must be a token with `api` scope; the job token is not
+      # sufficient for PUT. It is a masked project CI/CD variable, same handling
+      # as GITHUB_MIRROR_TOKEN above.
+      : "${RELEASE_TOKEN:?RELEASE_TOKEN must be set as a masked CI/CD variable with api scope}"
+      api="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases"
+
       echo "publishing release ${TAG}"
-      delete_response=$(curl -s -o /dev/null -w '%{http_code}' \
-        -X DELETE --max-time 30 \
-        --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases/${TAG}")
-      # 200 and 204 are both "deleted" -- this GitLab returns 200 where the docs
-      # say 204, and a guard that only accepted 204 failed the job on a delete
-      # that had in fact succeeded. 404 means no release yet, which is the first
-      # run. Anything else is a real failure and must not be swallowed.
-      case "$delete_response" in
-        200|204|404) ;;
-        *) echo "ERROR: could not remove the previous release (HTTP ${delete_response})" >&2; exit 1 ;;
+      payload=$(jq -nc \
+        --arg name "$NAME" --arg tag "$TAG" --arg ref "$CI_COMMIT_SHA" \
+        --arg desc "Automated release for ${CI_COMMIT_SHA}." \
+        --argjson links "$assets" \
+        '{name: $name, tag_name: $tag, ref: $ref, description: $desc, assets: {links: $links}}')
+
+      # POST creates; 409 means it already exists, which is the normal case for
+      # the rolling tag and is handled by the PUT below.
+      code=$(curl -sS -o /tmp/release.out -w '%{http_code}' --max-time 60 \
+        --request POST --header "Content-Type: application/json" \
+        --header "PRIVATE-TOKEN: ${RELEASE_TOKEN}" \
+        --data "$payload" "$api")
+      case "$code" in
+        201) echo "release created" ;;
+        409) echo "release exists; updating" ;;
+        *) echo "ERROR: creating the release failed (HTTP ${code})" >&2; cat /tmp/release.out >&2; exit 1 ;;
       esac
 
-      release-cli create \
-        --name "$NAME" \
-        --tag-name "$TAG" \
-        --ref "$CI_COMMIT_SHA" \
-        --description "Automated release for ${CI_COMMIT_SHA}." \
-        --assets-link "$assets"
-    - |
+      # PUT replaces the asset links, so the links always describe the build in
+      # this pipeline rather than accumulating or going stale.
+      code=$(curl -sS -o /tmp/release.out -w '%{http_code}' --max-time 60 \
+        --request PUT --header "Content-Type: application/json" \
+        --header "PRIVATE-TOKEN: ${RELEASE_TOKEN}" \
+        --data "$payload" "${api}/${TAG}")
+      case "$code" in
+        200) echo "release updated" ;;
+        *) echo "ERROR: updating the release failed (HTTP ${code})" >&2; cat /tmp/release.out >&2; exit 1 ;;
+      esac
+
       # Prove the public permalink resolves rather than trusting the job status.
       #
       # This runs in `script`, not `after_script`, because GitLab ignores a
