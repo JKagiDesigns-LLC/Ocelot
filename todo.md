@@ -1,71 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: done: All done todo list is now complete Pipeline status: `format`, `lint`, `test`, `security`, `package-linux`, `github-mirror`: all **success**. `test-macos`, `test-windows`: still pending/best-effort -->
-    NotRunni) — Now `server.rs`: store capabilities per session, gate requests on static+dynamic support, -->
-   ) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
-            server,
-            outgoing_t) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
-pub struct Client ) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
-            server,
-            outgoing_t) [untranslated prose removed — this note is written in English] -->
-pub struct Client ) — Now `client.rs`: demultiplex server-initiated requests (the `client/registerCapability` pa -->
-    fn test_discovery_logic() {
-        let serv) — Now the discovery function (first candidate wins) and tests: -->
-p = Path("todo.md")
-t = p.read_text) — The harness is rewriting todo.md's header between my calls; using a direct replacement: -->
-        &mut self,
-      ) — The old icon match survived the failed edit replacing it with the clean table: -->
-        let mu) — The old icon match survived the failed edit replacing it with the clean table: -->
-            let ic) — The old icon match survived the failed edit replacing it with the clean table: -->
-            5 => "m",   // Method
-     ) — The old icon match survived the failed edit replacing it with the clean table: -->
-            ui) — Rewriting the method with correct paths and returning the scroll rect to the caller: -->
-        ) — Rewriting the method with correct paths and returning the scroll rect to the caller: -->
-    f) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
- ) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
-            egui::SidePanel::left) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
-                          .selec) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
-        ) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
-     ) — Struct and type are in. Now the refresh triggers and LSP wiring: -->
-//!
-//! Mirrors [`AiWorker) [untranslated prose removed — this note is written in English] -->
-//!
-//! Mirrors [`AiWorker) [untranslated prose removed — this note is written in English] -->
-//!
-//! This module) — read(crates/ocelot_lsp/src/lib.rs) read(crates/ocelot_lsp/src/protocol.rs) read(crates/ocelot_lsp/src/client.rs) running step Wire go-to-definition, references, and document symbols via LSP -->
-//!
-//! This module) [untranslated prose removed — this note is written in English] -->
-//!
-//! Maps file exten) [untranslated prose removed — this note is written in English] -->
-//!
-//! This module) — bash(git log --all --full-history crates/ocelot_lsp/src/client) bash(git show 2bfc39c:crates/ocelot_lsp/src/protocol.rs) done: `cargo test -p ocelot_core --quiet` passes tests, failed), diagnostics -->
-) — edit( let matches b.find_matches_with(patter) edit( Shared fixture: literal "foo" occurrences case-ins) read(crates/ocelot_core/src/buffer.rs) The regex pattern `foo|Foo` includes both cases in its -->
-    fn delete_removes_char_after_each_cursor() {) — Now tests in `cursor.rs`: -->
-    fn replace_all_empty_find_is_noop() {
-      ) — Now the tests. Adding to `buffer.rs`: -->
-    compile_search, match_index_at, next_m) [untranslated prose removed — this note is written in English] -->
-    ) — Now the selection helpers in `cursor.rs`: -->
-    pub case_) — edit(crates/ocelot_core/src/buffer.rs) edit(crates/ocelot_core/Cargo.toml) Now I'll add the find/replace engine. First the dependency: -->
-
-Current batch:
-
-- [x] Implement Ocelot telemetry sender + collector service in support_api
-- [x] Add VS Code-style git/SVN source control panel to Ocelot
-- [x] Add buy-me-a-coffee donate link to Ocelot website
-- [x] Run full pre-commit gate and commit/push all Ocelot changes
-- [x] Deploy updated Ocelot website to ocelot-ide.com
-- [x] Commit/push jkd-ops telemetry viewer
-- [x] Commit/push kithly (glimpse) and shootshelf gallery image fixes
-
-Done earlier today:
-
-- Created `ocelot_telemetry` database + `telemetry_events` table on pg-shared.
-- [x] Implement integrated terminal panel (pseudo-terminal + shell spawning)
-- [x] Implement settings UI panel with searchable key/value editor
-- [x] Implement extensions panel listing installed + available extensions
-- [x] Add keybindings/commands for terminal, settings, extensions panels
-- [x] Add tests for pure logic where possible
-- [x] Run pre-commit gate and commit/push
+<!-- where we left off: release-download 404 fixed and verified (GitLab permalink now 200, 11,134,889 bytes). Telemetry roles still BLOCKED on akmadmin; everything else advanced. -->
 
 ## Ocelot VS Code parity: syntax highlighting, SCM branches, undo/redo
 
@@ -292,3 +227,27 @@ Done earlier today:
 - [x] Full remote workspace: browsable SFTP tree with save-back
 - [x] Tree-sitter grammar packs + language detection
 - [x] Auto-updater + crash reporting via telemetry
+- [x] ok so set them since we know the url...
+
+## Ocelot telemetry to jkd-ops + IDE feature work
+
+- [x] jkd-ops: add POST /api/telemetry/ingest endpoint writing to ocelot_telemetry.telemetry_events
+- [x] jkd-ops: fix OCLOT_TELEMETRY_* typo to OCELOT_TELEMETRY_* in application.yml
+- [x] jkd-ops: permit the ingest endpoint as service-authenticated (not operator JWT)
+- [x] jkd-ops: tests for ingest validation and auth
+- [x] ocelot: point OCELOT_TELEMETRY_URL at jkd-ops ingest in app defaults + docs
+- [x] ocelot: verify telemetry batch shape matches the ingest schema
+- [ ] Ocelot IDE: pick and start next feature batch toward Eclipse/VS Community parity
+
+## Ocelot: settings toggles, jkd-ops deploy, roadmap features
+
+- [x] Find jkd-ops production deploy path (VPS host, .env.forVPS, compose)
+- [x] Add telemetry vars to .env.forVPS (no OCLOT_ typo existed; keys were simply absent)
+- [ ] BLOCKED (needs akmadmin): create role ocelot_telemetry_app + grants, then set the vars
+- [ ] Deploy jkd-ops to production and verify the new ingest endpoint returns 204
+- [ ] Send a real end-to-end event and confirm it lands in telemetry_events
+- [x] Ocelot: real settings UI with toggles for all settings (incl. telemetry opt-out)
+- [ ] Roadmap: real PTY-backed integrated terminal
+- [ ] Roadmap: fuzzy file finder (Ctrl+P)
+- [ ] Roadmap: workspace search with ripgrep backend
+- [~] BLOCKED (needs akmadmin): new role+credentials for ocelot, no reuse of old ones

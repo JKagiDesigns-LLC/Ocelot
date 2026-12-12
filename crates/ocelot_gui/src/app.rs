@@ -46,7 +46,6 @@ pub struct OcelotApp {
     show_scm: bool,
     lsp_worker: LspWorker,
     telemetry: TelemetryWorker,
-    enable_telemetry: bool,
     /// When the last periodic telemetry heartbeat was recorded.
     ///
     /// The UI tick runs once per frame, so recording unconditionally would emit an event
@@ -297,10 +296,17 @@ impl OcelotApp {
     pub fn new(ctx: &egui::Context) -> Self {
         let router = AiRouter::new();
         let ai_worker = AiWorker::new(router.clone());
+        // Load persisted settings before building the telemetry worker: the worker's initial
+        // on/off state comes from the user's saved choice, and starting it from the default
+        // would report events for the first moments of a session the user had opted out of.
+        let settings = EditorSettings::user_file()
+            .and_then(|path| EditorSettings::from_file(&path).ok())
+            .unwrap_or_default();
+        let telemetry_enabled = settings.telemetry_enabled;
         let mut app = Self {
             buffer: Buffer::new("// Ocelot\n// A fast, native code editor.\n"),
             theme_registry: ThemeRegistry::with_builtins(),
-            settings: EditorSettings::new(),
+            settings,
             keymap: Keymap::new(),
             input_mode: InputMode::Insert,
             macro_recorder: ocelot_core::macros::MacroRecorder::new(),
@@ -326,8 +332,10 @@ impl OcelotApp {
             scm_panel: None,
             show_scm: false,
             lsp_worker: LspWorker::new(),
-            telemetry: TelemetryWorker::new(TelemetryConfig::default()),
-            enable_telemetry: true,
+            telemetry: TelemetryWorker::new(TelemetryConfig {
+                enabled: telemetry_enabled,
+                ..TelemetryConfig::default()
+            }),
             last_telemetry_heartbeat: None,
             show_command_palette: false,
             command_palette_filter: String::new(),
@@ -916,7 +924,7 @@ impl OcelotApp {
         // Heartbeat, not per-frame: the UI tick fires ~60x/second and the collector does not
         // need to hear from us that often. See telemetry::HEARTBEAT_INTERVAL.
         let now = std::time::Instant::now();
-        if self.enable_telemetry
+        if self.telemetry.is_active()
             && crate::telemetry::heartbeat_due(self.last_telemetry_heartbeat, now)
         {
             self.last_telemetry_heartbeat = Some(now);
@@ -2421,85 +2429,195 @@ impl OcelotApp {
                     });
                     ui.separator();
 
-                    let font_size = self.settings.font_size.to_string();
-                    let tab_size = self.settings.tab_size.to_string();
-                    let mut line_numbers = self.settings.line_numbers;
-                    let mut word_wrap = self.settings.word_wrap;
                     let mut dirty = false;
 
-                    egui::Grid::new("settings_grid")
+                    // --- Editor -------------------------------------------------
+                    ui.label(egui::RichText::new("Editor").strong());
+                    egui::Grid::new("settings_editor_grid")
                         .num_columns(2)
-                        .spacing([40.0, 4.0])
+                        .spacing([40.0, 6.0])
                         .striped(true)
                         .show(ui, |ui| {
-                            let rows: [(&str, &str, String); 7] = [
-                                ("Theme", "theme", self.settings.theme.clone()),
-                                ("Keymap", "keymap", self.settings.keymap.clone()),
-                                ("Font Size", "font_size", font_size.clone()),
-                                ("Tab Size", "tab_size", tab_size.clone()),
-                                (
-                                    "AI Provider",
-                                    "ai_provider",
-                                    self.settings.ai_provider.clone(),
-                                ),
-                                ("AI Model", "ai_model", self.settings.ai_model.clone()),
-                                (
-                                    "AI Endpoint",
-                                    "ai_endpoint",
-                                    self.settings.ai_endpoint.clone(),
-                                ),
-                            ];
-                            for (label, _id, value) in &rows {
-                                if !self.settings_search.is_empty()
-                                    && !label
-                                        .to_lowercase()
-                                        .contains(&self.settings_search.to_lowercase())
-                                {
-                                    continue;
-                                }
-                                ui.label(*label);
-                                let mut edit = value.clone();
-                                if ui.text_edit_singleline(&mut edit).changed() {
-                                    dirty = true;
-                                    match *label {
-                                        "Theme" => self.settings.theme = edit,
-                                        "Keymap" => self.settings.keymap = edit,
-                                        "Font Size" => {
-                                            if let Ok(v) = edit.parse::<f32>() {
-                                                self.settings.font_size = v;
-                                            }
+                            ui.label("Theme");
+                            egui::ComboBox::from_id_salt("settings_theme")
+                                .selected_text(self.settings.theme.clone())
+                                .show_ui(ui, |ui| {
+                                    for candidate in ["dark", "light", "high-contrast"] {
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.settings.theme,
+                                                candidate.to_string(),
+                                                candidate,
+                                            )
+                                            .clicked()
+                                        {
+                                            dirty = true;
                                         }
-                                        "Tab Size" => {
-                                            if let Ok(v) = edit.parse::<usize>() {
-                                                self.settings.tab_size = v;
-                                            }
-                                        }
-                                        "AI Provider" => self.settings.ai_provider = edit,
-                                        "AI Model" => self.settings.ai_model = edit,
-                                        "AI Endpoint" => self.settings.ai_endpoint = edit,
-                                        _ => {}
                                     }
-                                }
-                                ui.end_row();
-                            }
+                                });
+                            ui.end_row();
 
-                            ui.label("Line Numbers");
-                            if ui.checkbox(&mut line_numbers, "").changed() {
-                                self.settings.line_numbers = line_numbers;
+                            Self::text_row(
+                                ui,
+                                "Font Size",
+                                &mut self.settings.font_size,
+                                &mut dirty,
+                            );
+                            Self::text_row(ui, "Tab Size", &mut self.settings.tab_size, &mut dirty);
+                            Self::toggle_row(
+                                ui,
+                                "Line Numbers",
+                                &mut self.settings.line_numbers,
+                                &mut dirty,
+                            );
+                            Self::toggle_row(
+                                ui,
+                                "Word Wrap",
+                                &mut self.settings.word_wrap,
+                                &mut dirty,
+                            );
+                            Self::toggle_row(ui, "Minimap", &mut self.settings.minimap, &mut dirty);
+                            Self::toggle_row(
+                                ui,
+                                "Highlight Active Line",
+                                &mut self.settings.highlight_active_line,
+                                &mut dirty,
+                            );
+                            Self::toggle_row(
+                                ui,
+                                "Render Whitespace",
+                                &mut self.settings.render_whitespace,
+                                &mut dirty,
+                            );
+                            Self::toggle_row(
+                                ui,
+                                "Auto Close Brackets",
+                                &mut self.settings.auto_close_brackets,
+                                &mut dirty,
+                            );
+                            Self::toggle_row(
+                                ui,
+                                "Trim Trailing Whitespace",
+                                &mut self.settings.trim_trailing_whitespace,
+                                &mut dirty,
+                            );
+                            Self::toggle_row(
+                                ui,
+                                "Insert Final Newline",
+                                &mut self.settings.insert_final_newline,
+                                &mut dirty,
+                            );
+                        });
+
+                    // --- Keymap -------------------------------------------------
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Keymap").strong());
+                    ui.horizontal(|ui| {
+                        ui.label("Scheme");
+                        if ui.text_edit_singleline(&mut self.settings.keymap).changed() {
+                            dirty = true;
+                        }
+                    });
+
+                    // --- Layout -------------------------------------------------
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Layout").strong());
+                    egui::Grid::new("settings_layout_grid")
+                        .num_columns(2)
+                        .spacing([40.0, 6.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            Self::toggle_row(
+                                ui,
+                                "Show SCM Panel",
+                                &mut self.settings.show_scm,
+                                &mut dirty,
+                            );
+                            Self::toggle_row(
+                                ui,
+                                "Show Terminal",
+                                &mut self.settings.show_terminal,
+                                &mut dirty,
+                            );
+                        });
+
+                    // --- AI -----------------------------------------------------
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("AI").strong());
+                    egui::Grid::new("settings_ai_grid")
+                        .num_columns(2)
+                        .spacing([40.0, 6.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            ui.label("Provider");
+                            if ui
+                                .text_edit_singleline(&mut self.settings.ai_provider)
+                                .changed()
+                            {
                                 dirty = true;
                             }
                             ui.end_row();
 
-                            ui.label("Word Wrap");
-                            if ui.checkbox(&mut word_wrap, "").changed() {
-                                self.settings.word_wrap = word_wrap;
+                            ui.label("Model");
+                            if ui
+                                .text_edit_singleline(&mut self.settings.ai_model)
+                                .changed()
+                            {
+                                dirty = true;
+                            }
+                            ui.end_row();
+
+                            ui.label("Endpoint");
+                            if ui
+                                .text_edit_singleline(&mut self.settings.ai_endpoint)
+                                .changed()
+                            {
+                                dirty = true;
+                            }
+                            ui.end_row();
+
+                            ui.label("API Key");
+                            let mut key = self.settings.ai_api_key.clone().unwrap_or_default();
+                            if ui.text_edit_singleline(&mut key).changed() {
+                                self.settings.ai_api_key =
+                                    if key.is_empty() { None } else { Some(key) };
                                 dirty = true;
                             }
                             ui.end_row();
                         });
 
+                    // --- Privacy -------------------------------------------------
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Privacy").strong());
+                    egui::Grid::new("settings_privacy_grid")
+                        .num_columns(2)
+                        .spacing([40.0, 6.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            Self::toggle_row(
+                                ui,
+                                "Send Telemetry",
+                                &mut self.settings.telemetry_enabled,
+                                &mut dirty,
+                            );
+                            ui.end_row();
+                            ui.checkbox(&mut self.settings.check_for_updates, "");
+                            ui.label("Check For Updates");
+                            ui.end_row();
+                        });
+                    ui.label(
+                        egui::RichText::new(
+                            "Telemetry is anonymous and off the moment you untick this box.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+
                     if dirty {
                         self.settings_dirty = true;
+                        // Push the live gate immediately: unticking the box has to stop
+                        // collection now, not at the next restart or the next explicit save.
+                        self.telemetry.set_enabled(self.settings.telemetry_enabled);
                     }
 
                     if ui.button("Save Settings").clicked() {
@@ -2508,6 +2626,7 @@ impl OcelotApp {
                                 Ok(()) => {
                                     self.status = format!("Saved settings to {}", path.display());
                                     self.settings_dirty = false;
+                                    self.telemetry.set_enabled(self.settings.telemetry_enabled);
                                 }
                                 Err(e) => self.status = format!("Failed to save settings: {e}"),
                             }
@@ -2515,6 +2634,34 @@ impl OcelotApp {
                     }
                 });
             });
+    }
+
+    /// One `label | checkbox` row in a settings grid, marking the settings dirty
+    /// when the value changes.
+    fn toggle_row(ui: &mut egui::Ui, label: &str, value: &mut bool, dirty: &mut bool) {
+        ui.label(label);
+        if ui.checkbox(value, "").changed() {
+            *dirty = true;
+        }
+        ui.end_row();
+    }
+
+    /// One `label | text field` row for a value that parses from a string, e.g. a
+    /// number. Unparseable input is ignored rather than committed, so a half-typed
+    /// number cannot corrupt the settings file.
+    fn text_row<T>(ui: &mut egui::Ui, label: &str, value: &mut T, dirty: &mut bool)
+    where
+        T: std::str::FromStr + std::fmt::Display + Copy,
+    {
+        ui.label(label);
+        let mut edit = value.to_string();
+        if ui.text_edit_singleline(&mut edit).changed() {
+            if let Ok(parsed) = edit.parse::<T>() {
+                *value = parsed;
+                *dirty = true;
+            }
+        }
+        ui.end_row();
     }
 
     fn render_remote_dialog(&mut self, ui: &mut egui::Ui) {

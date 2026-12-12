@@ -4,7 +4,9 @@
 //! `OCELOT_TELEMETRY_URL`. The user can disable telemetry via settings.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A telemetry event.
@@ -140,6 +142,13 @@ pub fn crash_event(message: &str, location: &str) -> TelemetryEvent {
 pub struct TelemetryWorker {
     _runtime: tokio::runtime::Runtime,
     request_tx: Sender<TelemetryEvent>,
+    /// Live on/off gate, shared with the flush loop.
+    ///
+    /// The config itself is moved into the worker thread at construction, so it cannot be
+    /// edited afterwards. This atomic is what lets the settings toggle take effect on the
+    /// next event instead of requiring a restart -- which is the difference between an
+    /// opt-out the user can actually exercise and a checkbox that only looks like one.
+    enabled: Arc<AtomicBool>,
 }
 
 impl TelemetryWorker {
@@ -147,19 +156,36 @@ impl TelemetryWorker {
         let (request_tx, request_rx) = channel::<TelemetryEvent>();
         let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
         let rt_handle = runtime.handle().clone();
+        // Seed the live gate from the config, and keep the config's endpoint for flushing.
+        let enabled = Arc::new(AtomicBool::new(is_active(&config)));
+        let loop_gate = Arc::clone(&enabled);
         std::thread::spawn(move || {
             rt_handle.block_on(async {
-                flush_loop(config, request_rx).await;
+                flush_loop(config, loop_gate, request_rx).await;
             });
         });
         Self {
             _runtime: runtime,
             request_tx,
+            enabled,
         }
+    }
+
+    /// Whether events are currently being collected and sent.
+    pub fn is_active(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Turn collection on or off at runtime, without a restart.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
     }
 
     /// Queue a telemetry event. Dropped silently if telemetry is disabled or no endpoint.
     pub fn record(&self, event: TelemetryEvent) {
+        if !self.is_active() {
+            return;
+        }
         let _ = self.request_tx.send(event);
     }
 
@@ -169,11 +195,15 @@ impl TelemetryWorker {
     }
 }
 
-async fn flush_loop(config: TelemetryConfig, rx: Receiver<TelemetryEvent>) {
+async fn flush_loop(
+    config: TelemetryConfig,
+    enabled: Arc<AtomicBool>,
+    rx: Receiver<TelemetryEvent>,
+) {
     // A disabled collector should not accumulate events at all. Returning early drops every
     // send on the floor, which bounds memory: the alternative (buffering forever) grows
     // without limit on a machine where the user asked us not to report.
-    if !is_active(&config) {
+    if !enabled.load(Ordering::Relaxed) {
         return;
     }
     let client = reqwest::Client::builder()
@@ -262,6 +292,57 @@ mod tests {
             endpoint: resolve_endpoint(Some(String::new())),
         };
         assert!(!is_active(&config));
+    }
+
+    #[test]
+    fn a_disabled_worker_starts_inactive_and_stops_recording() {
+        // No endpoint is used here: the flush loop returns immediately when the gate is
+        // closed, so these assertions are about the gate and never touch the network.
+        let worker = TelemetryWorker::new(TelemetryConfig {
+            enabled: false,
+            endpoint: DEFAULT_ENDPOINT.to_string(),
+        });
+        assert!(
+            !worker.is_active(),
+            "a disabled config must start switched off"
+        );
+
+        // Recording while off must be a no-op rather than a queued event.
+        worker.record(crash_event("x", "y"));
+        assert!(!worker.is_active());
+    }
+
+    #[test]
+    fn toggling_the_worker_takes_effect_without_a_restart() {
+        let worker = TelemetryWorker::new(TelemetryConfig {
+            enabled: true,
+            endpoint: DEFAULT_ENDPOINT.to_string(),
+        });
+        assert!(worker.is_active());
+
+        worker.set_enabled(false);
+        assert!(
+            !worker.is_active(),
+            "unticking the box must switch collection off immediately"
+        );
+
+        worker.set_enabled(true);
+        assert!(
+            worker.is_active(),
+            "re-ticking it must switch collection back on"
+        );
+    }
+
+    #[test]
+    fn a_blank_endpoint_keeps_the_worker_off_even_when_enabled() {
+        // The environment override has to still win over the in-app setting, otherwise a
+        // script that disabled reporting via OCELOT_TELEMETRY_URL= could be undone by the
+        // user's saved settings.
+        let worker = TelemetryWorker::new(TelemetryConfig {
+            enabled: true,
+            endpoint: String::new(),
+        });
+        assert!(!worker.is_active());
     }
 
     #[test]

@@ -68,6 +68,31 @@ pub struct EditorSettings {
     pub ai_api_key: Option<String>,
     /// Model identifier for the selected provider.
     pub ai_model: String,
+    /// Whether the editor sends anonymous usage and crash events.
+    ///
+    /// Defaults to `true`, which is what the website's "Telemetry is opt-out"
+    /// promises -- but the promise only holds because this is now reachable from
+    /// the settings panel and survives a restart. Before this field existed there
+    /// was no way for a user to turn it off at all.
+    pub telemetry_enabled: bool,
+    /// Whether to check for updates on startup.
+    pub check_for_updates: bool,
+    /// Whether the integrated terminal panel is open.
+    pub show_terminal: bool,
+    /// Whether the SCM panel is shown.
+    pub show_scm: bool,
+    /// Whether to show the minimap.
+    pub minimap: bool,
+    /// Whether to highlight the active line.
+    pub highlight_active_line: bool,
+    /// Whether to auto-close brackets and quotes while typing.
+    pub auto_close_brackets: bool,
+    /// Whether to trim trailing whitespace on save.
+    pub trim_trailing_whitespace: bool,
+    /// Whether to insert a final newline on save.
+    pub insert_final_newline: bool,
+    /// Whether to show whitespace characters.
+    pub render_whitespace: bool,
 }
 
 impl Default for EditorSettings {
@@ -84,6 +109,16 @@ impl Default for EditorSettings {
             ai_endpoint: "http://localhost:11434".to_string(),
             ai_api_key: None,
             ai_model: "llama3.2".to_string(),
+            telemetry_enabled: true,
+            check_for_updates: true,
+            show_terminal: false,
+            show_scm: true,
+            minimap: true,
+            highlight_active_line: true,
+            auto_close_brackets: true,
+            trim_trailing_whitespace: false,
+            insert_final_newline: true,
+            render_whitespace: false,
         }
     }
 }
@@ -190,7 +225,62 @@ impl EditorSettings {
             } else {
                 self.ai_model
             },
+            telemetry_enabled: pick(
+                self.telemetry_enabled,
+                other.telemetry_enabled,
+                Self::default().telemetry_enabled,
+            ),
+            check_for_updates: pick(
+                self.check_for_updates,
+                other.check_for_updates,
+                Self::default().check_for_updates,
+            ),
+            show_terminal: pick(
+                self.show_terminal,
+                other.show_terminal,
+                Self::default().show_terminal,
+            ),
+            show_scm: pick(self.show_scm, other.show_scm, Self::default().show_scm),
+            minimap: pick(self.minimap, other.minimap, Self::default().minimap),
+            highlight_active_line: pick(
+                self.highlight_active_line,
+                other.highlight_active_line,
+                Self::default().highlight_active_line,
+            ),
+            auto_close_brackets: pick(
+                self.auto_close_brackets,
+                other.auto_close_brackets,
+                Self::default().auto_close_brackets,
+            ),
+            trim_trailing_whitespace: pick(
+                self.trim_trailing_whitespace,
+                other.trim_trailing_whitespace,
+                Self::default().trim_trailing_whitespace,
+            ),
+            insert_final_newline: pick(
+                self.insert_final_newline,
+                other.insert_final_newline,
+                Self::default().insert_final_newline,
+            ),
+            render_whitespace: pick(
+                self.render_whitespace,
+                other.render_whitespace,
+                Self::default().render_whitespace,
+            ),
         }
+    }
+}
+
+/// Merge one field: `other` wins unless it still equals the default, in which case
+/// the value from the lower-precedence layer is kept.
+///
+/// A free function rather than a closure so every overriding layer in `merge`
+/// reads the same way and the precedence rule exists in exactly one place.
+fn pick<T: PartialEq + Copy>(base: T, other: T, default: T) -> T {
+    if other != default {
+        other
+    } else {
+        base
     }
 }
 
@@ -207,6 +297,72 @@ mod tests {
         assert_eq!(parsed.tab_size, settings.tab_size);
         assert_eq!(parsed.theme, settings.theme);
         assert_eq!(parsed.keymap, settings.keymap);
+    }
+
+    #[test]
+    fn telemetry_is_on_by_default_and_survives_a_roundtrip() {
+        // The website promises telemetry is opt-out, so the default has to be on
+        // AND the user's choice has to persist. A default that could not be
+        // turned off (the state before this field existed) is not opt-out.
+        let settings = EditorSettings::new();
+        assert!(settings.telemetry_enabled);
+
+        let mut off = settings.clone();
+        off.telemetry_enabled = false;
+        let text = toml::to_string(&off).unwrap();
+        let parsed: EditorSettings = toml::from_str(&text).unwrap();
+        assert!(
+            !parsed.telemetry_enabled,
+            "an explicit opt-out must survive"
+        );
+    }
+
+    #[test]
+    fn a_saved_false_is_not_treated_as_absent() {
+        // The dangerous failure mode: serialising `false` and reading it back must
+        // not fall through to the `true` default, which would silently re-enable
+        // telemetry for a user who had switched it off.
+        let toml = "telemetry_enabled = false\ncheck_for_updates = false\n";
+        let parsed: EditorSettings = toml::from_str(toml).unwrap();
+        assert!(!parsed.telemetry_enabled);
+        assert!(!parsed.check_for_updates);
+    }
+
+    #[test]
+    fn merge_lets_a_non_default_override_win() {
+        let base = EditorSettings::new();
+        let mut layer = EditorSettings::new();
+        layer.word_wrap = true; // non-default: must win
+        let merged = base.merge(&layer);
+        assert!(merged.word_wrap);
+    }
+
+    #[test]
+    fn merge_keeps_the_base_when_the_layer_is_left_at_default() {
+        // A project settings file that omits a key parses to the default, and must
+        // not clobber a user-level choice.
+        let mut base = EditorSettings::new();
+        base.telemetry_enabled = false;
+        let layer = EditorSettings::new();
+        let merged = base.merge(&layer);
+        assert!(
+            !merged.telemetry_enabled,
+            "a default-valued layer must not re-enable telemetry"
+        );
+    }
+
+    #[test]
+    fn every_new_toggle_defaults_to_something_sane() {
+        let s = EditorSettings::new();
+        assert!(s.auto_close_brackets);
+        assert!(s.check_for_updates);
+        assert!(s.highlight_active_line);
+        assert!(s.insert_final_newline);
+        assert!(s.minimap);
+        assert!(s.show_scm);
+        assert!(!s.render_whitespace);
+        assert!(!s.show_terminal);
+        assert!(!s.trim_trailing_whitespace);
     }
 
     #[test]
