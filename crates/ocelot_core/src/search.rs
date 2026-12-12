@@ -289,6 +289,7 @@ pub fn run_ripgrep_search(
     // error, most often an invalid regex.
     if truncated {
         results.truncate(cap);
+        absolutize(&mut results, root);
         return Ok(results);
     }
 
@@ -309,7 +310,26 @@ pub fn run_ripgrep_search(
     }
 
     results.truncate(cap);
+    absolutize(&mut results, root);
     Ok(results)
+}
+
+/// Resolve the paths `rg` reports into absolute paths.
+///
+/// `rg` is run with `current_dir(root)`, so it reports paths relative to that root (e.g.
+/// `./sub/a.txt`). Those are useless to a caller that opens the file, because they would
+/// resolve against the editor's own working directory instead. `rg` already emits an
+/// absolute path when the search root itself is absolute, so only the relative case is
+/// rewritten.
+fn absolutize(results: &mut [SearchResult], root: &Path) {
+    for hit in results.iter_mut() {
+        let reported = Path::new(&hit.file_path);
+        if reported.is_absolute() {
+            continue;
+        }
+        let joined = root.join(reported);
+        hit.file_path = joined.to_string_lossy().into_owned();
+    }
 }
 
 /// Group results by file, preserving file order and result order within a file.
@@ -458,6 +478,41 @@ mod tests {
         assert_eq!(grouped[0].0, "b.txt");
         assert_eq!(grouped[0].1.len(), 2);
         assert_eq!(grouped[1].0, "a.txt");
+    }
+
+    #[test]
+    fn root_relative_paths_are_made_absolute() {
+        // rg runs with current_dir(root) and reports "./sub/a.txt"; leaving that relative
+        // would make the editor open the wrong file (or none) when the user clicks a hit.
+        let mut results = vec![SearchResult {
+            file_path: "./sub/a.txt".to_string(),
+            line_number: 1,
+            line_content: "x".to_string(),
+            column_start: 0,
+            column_end: 1,
+        }];
+        let root = Path::new("/workspace");
+        absolutize(&mut results, root);
+        assert!(Path::new(&results[0].file_path).is_absolute());
+        // Compare after normalising, so the assertion is about the resolved file and not
+        // about whether the join happened to leave a "./" in the string.
+        let normalised = Path::new(&results[0].file_path)
+            .components()
+            .collect::<std::path::PathBuf>();
+        assert_eq!(normalised, Path::new("/workspace/sub/a.txt"));
+    }
+
+    #[test]
+    fn already_absolute_paths_are_left_alone() {
+        let mut results = vec![SearchResult {
+            file_path: "/already/absolute/a.txt".to_string(),
+            line_number: 1,
+            line_content: "x".to_string(),
+            column_start: 0,
+            column_end: 1,
+        }];
+        absolutize(&mut results, Path::new("/workspace"));
+        assert_eq!(results[0].file_path, "/already/absolute/a.txt");
     }
 
     #[test]
@@ -625,6 +680,30 @@ mod tests {
             let results = run_ripgrep_search("; rm -rf / #", dir.path(), &SearchOptions::default())
                 .expect("search");
             assert!(results.is_empty());
+        }
+
+        #[test]
+        fn reported_paths_are_absolute_and_readable() {
+            // The whole point of absolutising: the UI passes these straight to load_file.
+            let Some((dir, file)) = fixture() else { return };
+            let results =
+                run_ripgrep_search("test", dir.path(), &SearchOptions::default()).expect("search");
+            assert!(!results.is_empty());
+            for hit in &results {
+                let path = std::path::Path::new(&hit.file_path);
+                assert!(path.is_absolute(), "{} is not absolute", hit.file_path);
+                assert!(
+                    std::fs::read_to_string(path).is_ok(),
+                    "reported path {} does not open",
+                    hit.file_path
+                );
+            }
+            assert_eq!(
+                std::path::Path::new(&results[0].file_path)
+                    .canonicalize()
+                    .expect("canonical"),
+                file.canonicalize().expect("canonical fixture")
+            );
         }
 
         #[test]
