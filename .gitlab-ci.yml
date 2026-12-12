@@ -268,8 +268,20 @@ gitlab-release:
         *) echo "ERROR: creating the release failed (HTTP ${code})" >&2; cat /tmp/release.out >&2; exit 1 ;;
       esac
 
-      # PUT replaces the asset links, so the links always describe the build in
-      # this pipeline rather than accumulating or going stale.
+      # Update the release, then make sure the asset link really says what we
+      # just sent.
+      #
+      # A bare PUT is NOT enough, and the reason is subtle: GitLab matches an
+      # existing asset link by NAME, so a PUT carrying a link named
+      # "ocelot-linux-x64.tar.gz" left the OLD url in place and still answered
+      # 200. Observed 2026-12-12: the job logged "release updated", the release
+      # name changed to the new commit, and the asset link still pointed at the
+      # previous job-artifacts URL -- so the public download kept serving the old
+      # build while every status code said success.
+      #
+      # Deleting the links first and then POSTing them makes the replacement
+      # unambiguous. DELETE returns 200 with the removed link, or 404 when there
+      # is nothing to remove (the first run for a tag), and both are fine.
       code=$(curl -sS -o /tmp/release.out -w '%{http_code}' --max-time 60 \
         --request PUT --header "Content-Type: application/json" \
         --header "PRIVATE-TOKEN: ${RELEASE_TOKEN}" \
@@ -278,6 +290,31 @@ gitlab-release:
         200) echo "release updated" ;;
         *) echo "ERROR: updating the release failed (HTTP ${code})" >&2; cat /tmp/release.out >&2; exit 1 ;;
       esac
+
+      # Drop every existing asset link, then re-create the ones for this build.
+      existing=$(curl -sS --max-time 60 --header "PRIVATE-TOKEN: ${RELEASE_TOKEN}" \
+        "${api}/${TAG}" | jq -r '.assets.links[]?.id')
+      for id in $existing; do
+        [ -n "$id" ] || continue
+        dcode=$(curl -sS -o /dev/null -w '%{http_code}' --request DELETE --max-time 60 \
+          --header "PRIVATE-TOKEN: ${RELEASE_TOKEN}" "${api}/${TAG}/assets/links/${id}")
+        case "$dcode" in
+          200|204|404) echo "removed stale asset link ${id}" ;;
+          *) echo "ERROR: removing asset link ${id} failed (HTTP ${dcode})" >&2; exit 1 ;;
+        esac
+      done
+
+      echo "$assets" | jq -c '.[]' | while read -r link; do
+        lname=$(printf '%s' "$link" | jq -r '.name')
+        acode=$(curl -sS -o /tmp/link.out -w '%{http_code}' --max-time 60 \
+          --request POST --header "Content-Type: application/json" \
+          --header "PRIVATE-TOKEN: ${RELEASE_TOKEN}" \
+          --data "$link" "${api}/${TAG}/assets/links")
+        case "$acode" in
+          201) echo "asset link created: ${lname}" ;;
+          *) echo "ERROR: creating asset link ${lname} failed (HTTP ${acode})" >&2; cat /tmp/link.out >&2; exit 1 ;;
+        esac
+      done
 
       # Prove the public permalink resolves rather than trusting the job status.
       #
