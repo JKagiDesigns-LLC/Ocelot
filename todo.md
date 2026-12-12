@@ -288,7 +288,7 @@ Done earlier today:
 - [x] Editor diff view with hunk stage/unstage from SCM panel
 - [x] Large-file performance: virtualized rendering + async highlighting
 - [x] E2E headless screenshot tests in CI
-- [~] Breakpoints/watch UI wired to DAP adapter
-- [ ] Full remote workspace: browsable SFTP tree with save-back
+- [x] Breakpoints/watch UI wired to DAP adapter
+- [~] Full remote workspace: browsable SFTP tree with save-back
 - [ ] Tree-sitter grammar packs + language detection
 - [ ] Auto-updater + crash reporting via telemetry

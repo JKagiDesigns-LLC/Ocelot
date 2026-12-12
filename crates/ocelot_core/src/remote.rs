@@ -99,6 +99,112 @@ impl RemoteUrl {
     }
 }
 
+/// A single entry in a remote directory listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// A reusable SFTP session for browsing and editing a remote workspace.
+#[cfg(feature = "ssh2")]
+pub struct RemoteSession {
+    sess: ssh2::Session,
+}
+
+#[cfg(feature = "ssh2")]
+impl RemoteSession {
+    /// Connect and authenticate to the host described by `url`.
+    pub fn connect(url: &RemoteUrl) -> Result<Self, RemoteError> {
+        use std::net::TcpStream;
+
+        let username = url.username().unwrap_or_else(|| {
+            std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_else(|_| "root".to_string())
+        });
+        let hostname = url.hostname();
+        let port = 22;
+        let tcp = TcpStream::connect(format!("{}:{}", hostname, port))
+            .map_err(|e| RemoteError::FetchFailed(format!("tcp connect: {e}")))?;
+        let mut sess = ssh2::Session::new()
+            .map_err(|e| RemoteError::FetchFailed(format!("ssh session: {e}")))?;
+        sess.set_tcp_stream(tcp);
+        sess.handshake()
+            .map_err(|e| RemoteError::FetchFailed(format!("ssh handshake: {e}")))?;
+        if let Ok(key_path) = std::env::var("SSH_PRIVATE_KEY") {
+            let key = std::fs::read_to_string(key_path)
+                .map_err(|e| RemoteError::FetchFailed(format!("read key: {e}")))?;
+            sess.userauth_pubkey_memory(&username, None, &key, None)
+                .map_err(|e| RemoteError::FetchFailed(format!("key auth: {e}")))?;
+        } else if let Ok(pass) = std::env::var("SSH_PASSWORD") {
+            sess.userauth_password(&username, &pass)
+                .map_err(|e| RemoteError::FetchFailed(format!("password auth: {e}")))?;
+        } else {
+            sess.userauth_agent(&username)
+                .map_err(|e| RemoteError::FetchFailed(format!("agent auth: {e}")))?;
+        }
+        Ok(Self { sess })
+    }
+
+    fn sftp(&self) -> Result<ssh2::Sftp, RemoteError> {
+        self.sess
+            .sftp()
+            .map_err(|e| RemoteError::FetchFailed(format!("sftp: {e}")))
+    }
+
+    /// List the contents of a remote directory.
+    pub fn list_dir(&self, path: &str) -> Result<Vec<RemoteEntry>, RemoteError> {
+        let sftp = self.sftp()?;
+        let entries = sftp
+            .readdir(PathBuf::from(path))
+            .map_err(|e| RemoteError::FetchFailed(format!("readdir: {e}")))?;
+        let mut result = Vec::new();
+        for (child_path, stat) in entries {
+            let name = child_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if name == "." || name == ".." || name.is_empty() {
+                continue;
+            }
+            let path_str = child_path.to_string_lossy().to_string();
+            result.push(RemoteEntry {
+                name,
+                path: path_str,
+                is_dir: stat.is_dir(),
+            });
+        }
+        Ok(result)
+    }
+
+    /// Read a remote file as a string.
+    pub fn read_file(&self, path: &str) -> Result<String, RemoteError> {
+        let sftp = self.sftp()?;
+        let mut file = sftp
+            .open(PathBuf::from(path))
+            .map_err(|e| RemoteError::FetchFailed(format!("open: {e}")))?;
+        let mut content = String::new();
+        use std::io::Read;
+        file.read_to_string(&mut content)
+            .map_err(|e| RemoteError::FetchFailed(format!("read: {e}")))?;
+        Ok(content)
+    }
+
+    /// Write a string to a remote file.
+    pub fn write_file(&self, path: &str, content: &str) -> Result<(), RemoteError> {
+        let sftp = self.sftp()?;
+        let mut file = sftp
+            .create(std::path::Path::new(path))
+            .map_err(|e| RemoteError::FetchFailed(format!("create: {e}")))?;
+        use std::io::Write;
+        file.write_all(content.as_bytes())
+            .map_err(|e| RemoteError::FetchFailed(format!("write: {e}")))?;
+        Ok(())
+    }
+}
+
 /// Fetch the contents of a remote file.
 /// HTTP/HTTPS uses reqwest; SFTP uses libssh2 when the `ssh2` feature is enabled.
 pub fn fetch_remote(url: &RemoteUrl) -> Result<String, RemoteError> {
@@ -107,7 +213,8 @@ pub fn fetch_remote(url: &RemoteUrl) -> Result<String, RemoteError> {
         RemoteProtocol::Sftp => {
             #[cfg(feature = "ssh2")]
             {
-                fetch_sftp(url)
+                let session = RemoteSession::connect(url)?;
+                session.read_file(&url.path)
             }
             #[cfg(not(feature = "ssh2"))]
             {
@@ -117,49 +224,6 @@ pub fn fetch_remote(url: &RemoteUrl) -> Result<String, RemoteError> {
             }
         }
     }
-}
-
-#[cfg(feature = "ssh2")]
-fn fetch_sftp(url: &RemoteUrl) -> Result<String, RemoteError> {
-    use std::net::TcpStream;
-
-    let username = url.username().unwrap_or_else(|| {
-        std::env::var("USER")
-            .or_else(|_| std::env::var("USERNAME"))
-            .unwrap_or_else(|_| "root".to_string())
-    });
-    let hostname = url.hostname();
-    let port = 22;
-    let tcp = TcpStream::connect(format!("{}:{}", hostname, port))
-        .map_err(|e| RemoteError::FetchFailed(format!("tcp connect: {e}")))?;
-    let mut sess =
-        ssh2::Session::new().map_err(|e| RemoteError::FetchFailed(format!("ssh session: {e}")))?;
-    sess.set_tcp_stream(tcp);
-    sess.handshake()
-        .map_err(|e| RemoteError::FetchFailed(format!("ssh handshake: {e}")))?;
-    if let Ok(key_path) = std::env::var("SSH_PRIVATE_KEY") {
-        let key = std::fs::read_to_string(key_path)
-            .map_err(|e| RemoteError::FetchFailed(format!("read key: {e}")))?;
-        sess.userauth_pubkey_memory(&username, None, &key, None)
-            .map_err(|e| RemoteError::FetchFailed(format!("key auth: {e}")))?;
-    } else if let Ok(pass) = std::env::var("SSH_PASSWORD") {
-        sess.userauth_password(&username, &pass)
-            .map_err(|e| RemoteError::FetchFailed(format!("password auth: {e}")))?;
-    } else {
-        sess.userauth_agent(&username)
-            .map_err(|e| RemoteError::FetchFailed(format!("agent auth: {e}")))?;
-    }
-    let sftp = sess
-        .sftp()
-        .map_err(|e| RemoteError::FetchFailed(format!("sftp: {e}")))?;
-    let mut file = sftp
-        .open(PathBuf::from(&url.path))
-        .map_err(|e| RemoteError::FetchFailed(format!("open: {e}")))?;
-    let mut content = String::new();
-    use std::io::Read;
-    file.read_to_string(&mut content)
-        .map_err(|e| RemoteError::FetchFailed(format!("read: {e}")))?;
-    Ok(content)
 }
 
 fn fetch_http(url: &RemoteUrl) -> Result<String, RemoteError> {
@@ -215,6 +279,17 @@ mod tests {
     fn display_name_uses_last_path_segment() {
         let url = RemoteUrl::parse("https://example.com/foo/bar.txt").unwrap();
         assert_eq!(url.display_name(), "https://example.com/bar.txt");
+    }
+
+    #[test]
+    fn remote_entry_dir_flag() {
+        let e = RemoteEntry {
+            name: "src".to_string(),
+            path: "/home/u/src".to_string(),
+            is_dir: true,
+        };
+        assert!(e.is_dir);
+        assert_eq!(e.name, "src");
     }
 
     #[test]

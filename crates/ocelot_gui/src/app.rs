@@ -27,6 +27,10 @@ pub struct OcelotApp {
     macro_playback: Vec<ocelot_core::KeyChord>,
     show_remote_dialog: bool,
     remote_url_input: String,
+    remote_session: Option<ocelot_core::remote::RemoteSession>,
+    remote_entries: Vec<ocelot_core::remote::RemoteEntry>,
+    remote_current_dir: String,
+    remote_open_paths: std::collections::HashMap<std::path::PathBuf, String>,
     status: String,
     extension_host: ocelot_extension_host::ExtensionHost,
     ai_router: AiRouter,
@@ -290,6 +294,10 @@ impl OcelotApp {
             macro_playback: Vec::new(),
             show_remote_dialog: false,
             remote_url_input: String::new(),
+            remote_session: None,
+            remote_entries: Vec::new(),
+            remote_current_dir: String::new(),
+            remote_open_paths: std::collections::HashMap::new(),
             status: "Ready".to_string(),
             extension_host: ocelot_extension_host::ExtensionHost::new(),
             ai_router: router,
@@ -1876,11 +1884,23 @@ impl OcelotApp {
 
     fn save_current_file(&mut self) {
         self.sync_active_tab();
-        if let Some((path, buffer)) = self.open_files.get(self.panes[self.active_pane].tab_index) {
-            if let Err(e) = std::fs::write(path, buffer.text()) {
-                self.status = format!("Failed to save: {e}");
-            } else {
-                self.status = format!("Saved {}", path.display());
+        if let Some((path, _)) = self
+            .open_files
+            .get(self.panes[self.active_pane].tab_index)
+            .map(|(p, b)| (p.clone(), b))
+        {
+            if Self::is_remote_path(&path) {
+                self.save_remote_back(&path);
+                return;
+            }
+            if let Some((path, buffer)) =
+                self.open_files.get(self.panes[self.active_pane].tab_index)
+            {
+                if let Err(e) = std::fs::write(path, buffer.text()) {
+                    self.status = format!("Failed to save: {e}");
+                } else {
+                    self.status = format!("Saved {}", path.display());
+                }
             }
         } else if let Some(path) = rfd::FileDialog::new().save_file() {
             if let Err(e) = std::fs::write(&path, self.buffer.text()) {
@@ -2457,52 +2477,189 @@ impl OcelotApp {
     }
 
     fn render_remote_dialog(&mut self, ui: &mut egui::Ui) {
-        egui::Window::new("Open Remote File")
+        egui::Window::new("Remote Workspace")
             .collapsible(false)
-            .resizable(false)
+            .resizable(true)
+            .default_size(egui::vec2(560.0, 420.0))
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 120.0))
             .show(ui.ctx(), |ui| {
                 ui.label("URL (https://... or sftp://user@host/path):");
                 let response = ui.text_edit_singleline(&mut self.remote_url_input);
                 let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.button("Open").clicked() || response.lost_focus() && enter_pressed {
-                    if let Ok(url) = ocelot_core::remote::RemoteUrl::parse(&self.remote_url_input) {
-                        match ocelot_core::remote::fetch_remote(&url) {
-                            Ok(text) => {
-                                let buf = ocelot_core::Buffer::new(&text);
-                                let name = url.display_name();
-                                let path = std::path::PathBuf::from(&name);
-                                if let Some(idx) =
-                                    self.open_files.iter().position(|(p, _)| p == &path)
-                                {
-                                    self.open_files[idx].1 = buf;
-                                } else {
-                                    self.open_files.push((path, buf));
-                                    self.panes[self.active_pane].tab_index =
-                                        self.open_files.len() - 1;
-                                }
-                                self.sync_active_tab();
-                                self.buffer = self.open_files
-                                    [self.panes[self.active_pane].tab_index]
-                                    .1
-                                    .clone();
-                                self.status = format!("Opened {name}");
-                            }
-                            Err(e) => {
-                                self.status = format!("Remote error: {e}");
-                            }
-                        }
-                    } else {
-                        self.status = "Invalid remote URL".to_string();
+                let connect =
+                    ui.button("Connect").clicked() || (response.lost_focus() && enter_pressed);
+                ui.horizontal(|ui| {
+                    if connect {
+                        self.connect_remote_workspace();
                     }
-                    self.show_remote_dialog = false;
-                    self.remote_url_input.clear();
-                }
-                if ui.button("Cancel").clicked() {
-                    self.show_remote_dialog = false;
-                    self.remote_url_input.clear();
+                    if ui.button("Close").clicked() {
+                        self.show_remote_dialog = false;
+                        self.remote_url_input.clear();
+                        self.remote_session = None;
+                        self.remote_entries.clear();
+                    }
+                });
+                if self.remote_session.is_some() {
+                    ui.separator();
+                    ui.label(format!("Remote: {}", self.remote_current_dir));
+                    ui.horizontal(|ui| {
+                        if ui.button("Parent").clicked() {
+                            let mut parent = self.remote_current_dir.clone();
+                            if let Some(idx) = parent.trim_end_matches('/').rfind('/') {
+                                parent.truncate(idx.max(1));
+                            }
+                            self.refresh_remote_dir(&parent);
+                        }
+                        if ui.button("Refresh").clicked() {
+                            let current = self.remote_current_dir.clone();
+                            self.refresh_remote_dir(&current);
+                        }
+                    });
+                    let entries = self.remote_entries.clone();
+                    egui::ScrollArea::vertical()
+                        .max_height(280.0)
+                        .show(ui, |ui| {
+                            for entry in entries {
+                                let label = if entry.is_dir {
+                                    format!("[dir]  {}", entry.name)
+                                } else {
+                                    format!("       {}", entry.name)
+                                };
+                                if ui.selectable_label(false, label).clicked() {
+                                    if entry.is_dir {
+                                        self.refresh_remote_dir(&entry.path);
+                                    } else {
+                                        self.open_remote_file(&entry.path);
+                                    }
+                                }
+                            }
+                        });
                 }
             });
+    }
+
+    /// Connect an SFTP session and list the starting directory.
+    fn connect_remote_workspace(&mut self) {
+        let url = match ocelot_core::remote::RemoteUrl::parse(&self.remote_url_input) {
+            Ok(u) => u,
+            Err(e) => {
+                self.status = format!("Invalid remote URL: {e}");
+                return;
+            }
+        };
+        match url.protocol {
+            ocelot_core::remote::RemoteProtocol::Sftp => {
+                match ocelot_core::remote::RemoteSession::connect(&url) {
+                    Ok(session) => {
+                        self.remote_session = Some(session);
+                        let dir = url.path.clone();
+                        self.refresh_remote_dir(&dir);
+                        self.status = format!("Connected to {}/{}", url.host, dir);
+                    }
+                    Err(e) => self.status = format!("Remote connect failed: {e}"),
+                }
+            }
+            _ => {
+                match ocelot_core::remote::fetch_remote(&url) {
+                    Ok(text) => {
+                        let buf = ocelot_core::Buffer::new(&text);
+                        let name = url.display_name();
+                        let path = std::path::PathBuf::from(&name);
+                        if let Some(idx) = self.open_files.iter().position(|(p, _)| p == &path) {
+                            self.open_files[idx].1 = buf;
+                        } else {
+                            self.open_files.push((path, buf));
+                            self.panes[self.active_pane].tab_index = self.open_files.len() - 1;
+                        }
+                        self.sync_active_tab();
+                        self.buffer = self.open_files[self.panes[self.active_pane].tab_index]
+                            .1
+                            .clone();
+                        self.status = format!("Opened {name}");
+                    }
+                    Err(e) => self.status = format!("Remote error: {e}"),
+                }
+                self.show_remote_dialog = false;
+                self.remote_url_input.clear();
+            }
+        }
+    }
+
+    /// Refresh the cached listing for a remote directory.
+    fn refresh_remote_dir(&mut self, dir: &str) {
+        let Some(session) = self.remote_session.as_ref() else {
+            return;
+        };
+        match session.list_dir(dir) {
+            Ok(mut entries) => {
+                entries.sort_by(|a, b| {
+                    b.is_dir
+                        .cmp(&a.is_dir)
+                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
+                self.remote_entries = entries;
+                self.remote_current_dir = dir.to_string();
+            }
+            Err(e) => self.status = format!("Remote list failed: {e}"),
+        }
+    }
+
+    /// Fetch a remote file into a new tab and remember its remote path.
+    fn open_remote_file(&mut self, remote_path: &str) {
+        let Some(session) = self.remote_session.as_ref() else {
+            return;
+        };
+        match session.read_file(remote_path) {
+            Ok(text) => {
+                let buf = ocelot_core::Buffer::new(&text);
+                let name = remote_path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(remote_path)
+                    .to_string();
+                let label = format!("remote:{}", remote_path);
+                let local_path = std::path::PathBuf::from(&label);
+                if let Some(idx) = self.open_files.iter().position(|(p, _)| p == &local_path) {
+                    self.open_files[idx].1 = buf;
+                } else {
+                    self.open_files.push((local_path.clone(), buf));
+                    self.panes[self.active_pane].tab_index = self.open_files.len() - 1;
+                }
+                self.remote_open_paths
+                    .insert(local_path, remote_path.to_string());
+                self.sync_active_tab();
+                self.buffer = self.open_files[self.panes[self.active_pane].tab_index]
+                    .1
+                    .clone();
+                self.status = format!("Opened remote {name}");
+            }
+            Err(e) => self.status = format!("Remote read failed: {e}"),
+        }
+    }
+
+    /// Save the active tab back to its remote path, if it has one.
+    pub(crate) fn save_remote_back(&mut self, local_path: &std::path::Path) -> bool {
+        let Some(remote_path) = self.remote_open_paths.get(local_path).cloned() else {
+            return false;
+        };
+        let Some(session) = self.remote_session.as_ref() else {
+            self.status = "Remote session closed".to_string();
+            return true;
+        };
+        let Some((_, buf)) = self.open_files.iter().find(|(p, _)| p == local_path) else {
+            return false;
+        };
+        let content = buf.text();
+        match session.write_file(&remote_path, &content) {
+            Ok(()) => self.status = format!("Saved remote {remote_path}"),
+            Err(e) => self.status = format!("Remote save failed: {e}"),
+        }
+        true
+    }
+
+    /// Whether a tab path refers to a remote file.
+    pub(crate) fn is_remote_path(path: &std::path::Path) -> bool {
+        path.to_string_lossy().starts_with("remote:")
     }
 
     fn render_code_lenses(&self, ui: &mut egui::Ui) {
@@ -3650,6 +3807,16 @@ mod tests {
             has_text,
             "expected at least one visible primitive from the UI"
         );
+    }
+
+    #[test]
+    fn remote_paths_are_detected() {
+        assert!(OcelotApp::is_remote_path(std::path::Path::new(
+            "remote:/home/u/main.rs"
+        )));
+        assert!(!OcelotApp::is_remote_path(std::path::Path::new(
+            "/home/u/main.rs"
+        )));
     }
 
     #[test]
