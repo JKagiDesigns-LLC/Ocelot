@@ -1,5 +1,6 @@
 //! Core editor engine: text buffer, coordinates, keybindings, themes, and settings.
 
+pub mod brackets;
 pub mod buffer;
 pub mod cursor;
 pub mod fuzzy;

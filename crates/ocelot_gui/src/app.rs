@@ -1905,32 +1905,63 @@ impl OcelotApp {
             ..Default::default()
         };
 
+        let theme_color = |name: &str| {
+            self.theme_registry
+                .get(&self.settings.theme)
+                .and_then(|t| t.get(name))
+                .map(|c| egui::Color32::from_rgb(c.r, c.g, c.b))
+        };
+
         let spans = self
             .file_path
             .as_ref()
             .map(|path| highlight_text_for_path(path, text))
             .unwrap_or_default();
 
-        if spans.is_empty() {
+        let mut bracket_overrides: std::collections::HashMap<usize, egui::Color32> =
+            std::collections::HashMap::new();
+        for (byte, depth, _ch) in ocelot_core::brackets::bracket_depths(text) {
+            if byte < text.len() {
+                let color_name = ocelot_core::brackets::depth_color_name(depth);
+                if let Some(color) = theme_color(color_name) {
+                    bracket_overrides.insert(byte, color);
+                }
+            }
+        }
+
+        if spans.is_empty() && bracket_overrides.is_empty() {
             job.append(text, 0.0, default_format);
         } else {
             let mut last = 0;
-            for span in &spans {
-                if span.start > last {
-                    job.append(
-                        &text[last..span.start.min(text.len())],
-                        0.0,
-                        default_format.clone(),
-                    );
+            let mut span_iter = spans.iter().peekable();
+            while last < text.len() {
+                let next_span = span_iter.peek();
+                if let Some(&color) = bracket_overrides.get(&last) {
+                    let mut fmt = default_format.clone();
+                    fmt.color = color;
+                    job.append(&text[last..last + 1], 0.0, fmt);
+                    last += 1;
+                    continue;
                 }
-                let chunk = &text[span.start..span.end.min(text.len())];
-                let mut fmt = default_format.clone();
-                fmt.color = self.highlight_color(span.kind, ui);
-                job.append(chunk, 0.0, fmt);
-                last = span.end;
-            }
-            if last < text.len() {
-                job.append(&text[last..], 0.0, default_format);
+                if let Some(span) = next_span {
+                    if span.start > last {
+                        job.append(
+                            &text[last..span.start.min(text.len())],
+                            0.0,
+                            default_format.clone(),
+                        );
+                    }
+                    let end = span.end.min(text.len());
+                    let chunk = &text[span.start.min(text.len())..end];
+                    let mut fmt = default_format.clone();
+                    fmt.color = self.highlight_color(span.kind, ui);
+                    job.append(chunk, 0.0, fmt);
+                    last = end;
+                    span_iter.next();
+                } else {
+                    job.append(&text[last..], 0.0, default_format.clone());
+                    break;
+                }
             }
         }
 
