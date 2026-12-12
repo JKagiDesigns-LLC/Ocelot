@@ -142,6 +142,33 @@ impl WorkspaceTree {
     }
 }
 
+/// Collect all file paths under `root`, recursively, skipping hidden entries.
+pub fn file_paths_under(root: &Path) -> Vec<PathBuf> {
+    fn recurse(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name();
+            if name.to_str().map(|n| n.starts_with('.')).unwrap_or(false) {
+                continue;
+            }
+            let path = entry.path();
+            if file_type.is_dir() {
+                recurse(&path, out);
+            } else if file_type.is_file() {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    recurse(root, &mut out);
+    out
+}
+
 fn collect_file_paths(entries: &[WorkspaceEntry], out: &mut Vec<PathBuf>) {
     for entry in entries {
         match entry {

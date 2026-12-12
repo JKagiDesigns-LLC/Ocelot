@@ -100,6 +100,10 @@ pub struct OcelotApp {
     keybinding_search: String,
     pending_keybinding_chord: Option<KeyChord>,
     pending_keybinding_command: String,
+    // Fuzzy file finder
+    show_file_finder: bool,
+    file_finder_filter: String,
+    file_finder_results: Vec<(std::path::PathBuf, i64)>,
 }
 
 /// Direction for split editor panes.
@@ -312,6 +316,9 @@ impl OcelotApp {
             keybinding_search: String::new(),
             pending_keybinding_chord: None,
             pending_keybinding_command: String::new(),
+            show_file_finder: false,
+            file_finder_filter: String::new(),
+            file_finder_results: Vec::new(),
         };
         app.apply_keymap();
         app.apply_theme(ctx);
@@ -951,6 +958,10 @@ impl OcelotApp {
             self.render_keybindings(ui);
         }
 
+        if self.show_file_finder {
+            self.render_file_finder(ui);
+        }
+
         self.render_notifications(ui);
     }
 
@@ -1374,6 +1385,11 @@ impl OcelotApp {
                     "workbench.action.showCommands" => {
                         self.show_command_palette = true;
                         self.command_palette_filter.clear();
+                    }
+                    "workbench.action.quickOpen" => {
+                        self.show_file_finder = true;
+                        self.file_finder_filter.clear();
+                        self.file_finder_results.clear();
                     }
                     "workbench.action.find" => {
                         self.show_find_replace = true;
@@ -2006,6 +2022,65 @@ impl OcelotApp {
                     }
                 });
             });
+    }
+
+    fn render_file_finder(&mut self, ui: &mut egui::Ui) {
+        egui::Window::new("Go to File")
+            .collapsible(false)
+            .resizable(false)
+            .default_size(egui::vec2(500.0, 400.0))
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 120.0))
+            .show(ui.ctx(), |ui| {
+                let response = ui.text_edit_singleline(&mut self.file_finder_filter);
+                if response.changed() {
+                    self.refresh_file_finder();
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for (path, _score) in self.file_finder_results.clone() {
+                            let display = path
+                                .strip_prefix(
+                                    self.workspace_root
+                                        .as_deref()
+                                        .unwrap_or(std::path::Path::new("")),
+                                )
+                                .unwrap_or(&path)
+                                .display()
+                                .to_string();
+                            if ui.selectable_label(false, display).clicked() {
+                                self.load_file(&path);
+                                self.show_file_finder = false;
+                                self.file_finder_filter.clear();
+                                self.file_finder_results.clear();
+                            }
+                        }
+                    });
+                if response.lost_focus() {
+                    self.show_file_finder = false;
+                }
+            });
+    }
+
+    fn refresh_file_finder(&mut self) {
+        let Some(root) = self.workspace_root.clone() else {
+            return;
+        };
+        let all = ocelot_core::workspace::file_paths_under(&root);
+        let query = self.file_finder_filter.clone();
+        let cands_owned: Vec<String> = all
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let cands_refs: Vec<&str> = cands_owned.iter().map(|s| s.as_str()).collect();
+        let scored = ocelot_core::fuzzy::rank(&query, &cands_refs, 50);
+        self.file_finder_results = scored
+            .into_iter()
+            .filter_map(|(s, _)| {
+                let p = std::path::PathBuf::from(s);
+                p.canonicalize().ok().map(|p| (p, 0))
+            })
+            .collect();
     }
 
     /// Renders the keybindings editor on the right side.
