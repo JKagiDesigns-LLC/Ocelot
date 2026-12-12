@@ -74,9 +74,8 @@ pub struct OcelotApp {
     global_search_awaiting: Option<String>,
     global_search: crate::search_worker::SearchWorker,
     // Terminal panel fields
-    show_terminal: bool,
-    terminal_output: Vec<String>,
-    terminal_input: String,
+    /// The integrated terminal: owns the pty and the shell process.
+    terminal: crate::terminal_panel::TerminalPanel,
     // Settings panel fields
     show_settings: bool,
     settings_search: String,
@@ -363,9 +362,7 @@ impl OcelotApp {
             global_search_awaiting: None,
             global_search: crate::search_worker::SearchWorker::new(),
             // Terminal panel fields
-            show_terminal: false,
-            terminal_output: Vec::new(),
-            terminal_input: String::new(),
+            terminal: crate::terminal_panel::TerminalPanel::new(),
             // Settings panel fields
             show_settings: false,
             settings_search: String::new(),
@@ -1179,7 +1176,7 @@ impl OcelotApp {
         });
 
         // Render panels
-        if self.show_terminal {
+        if self.settings.show_terminal {
             self.render_terminal(ui);
         }
 
@@ -1769,7 +1766,7 @@ impl OcelotApp {
                     }
                     "ocelot.action.toggleAi" => {}
                     "workbench.action.terminal.toggleTerminal" => {
-                        self.show_terminal = !self.show_terminal;
+                        self.settings.show_terminal = !self.settings.show_terminal;
                     }
                     "workbench.action.output.toggleOutput" => {
                         self.show_output = !self.show_output;
@@ -2297,101 +2294,42 @@ impl OcelotApp {
     }
 
     /// Renders the integrated terminal panel at the bottom.
+    /// Render the terminal panel backed by a real shell on a pty.
     fn render_terminal(&mut self, ui: &mut egui::Ui) {
         egui::TopBottomPanel::bottom("terminal_panel")
             .resizable(true)
-            .default_height(200.0)
+            .default_height(220.0)
             .show_inside(ui, |ui| {
-                ui.vertical(|ui| {
+                if self.terminal.is_open() {
+                    self.terminal.ui(ui);
+                } else {
                     ui.horizontal(|ui| {
-                        ui.heading("Terminal");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Clear").clicked() {
-                                self.terminal_output.clear();
-                            }
-                        });
-                    });
-                    ui.separator();
-
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, true])
-                        .stick_to_bottom(true)
-                        .max_height(ui.available_height() - 40.0)
-                        .show(ui, |ui| {
-                            for line in &self.terminal_output {
-                                ui.monospace(line);
-                            }
-                        });
-
-                    ui.horizontal(|ui| {
-                        let cwd = std::env::current_dir()
-                            .ok()
-                            .map(|p| p.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "?".to_string());
-                        ui.label(format!("{}$", cwd));
-                        let response = ui.text_edit_singleline(&mut self.terminal_input);
-                        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            self.execute_terminal_command();
-                        }
-                        if ui.button("Run").clicked() {
-                            self.execute_terminal_command();
+                        ui.label("Terminal closed.");
+                        if ui.button("Open").clicked() {
+                            self.terminal.set_open(true, 80, 24);
                         }
                     });
-                });
+                }
             });
     }
 
-    /// Execute a terminal command by spawning a shell and capture output.
-    fn execute_terminal_command(&mut self) {
-        if self.terminal_input.is_empty() {
+    /// Apply the persisted `show_terminal` setting to the live panel.
+    ///
+    /// The panel owns the shell process, so opening it starts one and closing it reaps one;
+    /// this is the only place that transition happens.
+    fn sync_terminal_visibility(&mut self) {
+        let wanted = self.settings.show_terminal;
+        if wanted == self.terminal.is_open() {
             return;
         }
-        let command = self.terminal_input.clone();
-        self.terminal_input.clear();
-        self.terminal_output.push(format!("$ {}", command));
-
-        let shell = if cfg!(target_os = "windows") {
-            "cmd"
-        } else {
-            "sh"
-        };
-        let arg = if cfg!(target_os = "windows") {
-            "/C"
-        } else {
-            "-c"
-        };
-        match std::process::Command::new(shell)
-            .arg(arg)
-            .arg(&command)
-            .current_dir(
-                self.workspace_root
-                    .as_deref()
-                    .unwrap_or_else(|| std::path::Path::new(".")),
-            )
-            .output()
-        {
-            Ok(output) => {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                for line in stdout.lines() {
-                    self.terminal_output.push(line.to_string());
-                }
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                for line in stderr.lines() {
-                    self.terminal_output.push(format!("stderr: {}", line));
-                }
-                if !output.status.success() {
-                    self.terminal_output.push(format!(
-                        "exit code: {}",
-                        output
-                            .status
-                            .code()
-                            .map_or("?".to_string(), |c| c.to_string())
-                    ));
-                }
+        if wanted {
+            self.terminal.set_open(true, 80, 24);
+            if let Some(root) = self.workspace_root.clone() {
+                // Start in the workspace rather than the process working directory.
+                self.terminal.write_str(&format!("cd {}\n", root.display()));
             }
-            Err(e) => self
-                .terminal_output
-                .push(format!("failed to run command: {e}")),
+        } else {
+            self.terminal.set_open(false, 80, 24);
         }
     }
 
@@ -3073,13 +3011,7 @@ impl OcelotApp {
 
                     ui.separator();
                     ui.heading("Dev: Spawn Extension");
-                    ui.horizontal(|ui| {
-                        ui.label("Path:");
-                        ui.text_edit_singleline(&mut self.terminal_input);
-                        if ui.button("Run").clicked() {
-                            self.status = "Use terminal to spawn extension binary".to_string();
-                        }
-                    });
+                    ui.label("Open the integrated terminal to run an extension binary.");
                 });
             });
     }
@@ -4012,6 +3944,11 @@ impl eframe::App for OcelotApp {
         // Collect a finished workspace search. Non-blocking: it only fires once the worker
         // has actually produced a result.
         self.tick_global_search();
+        // Drain pty output and feed it to the grid. Bounded per call; see the panel.
+        self.sync_terminal_visibility();
+        if self.terminal.is_open() {
+            self.terminal.pump();
+        }
         egui::CentralPanel::default().show(ctx, |ui| {
             self.ui(ui);
         });
