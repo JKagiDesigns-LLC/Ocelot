@@ -1,6 +1,6 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: bash(. "$HOME/.cargo/env" && cd /mnt/storage/code/Public/Applicat) — bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) edit(/mnt/storage/code/Public/Applications/ocelot/crates/ocelot_g) read(/mnt/storage/code/Public/Applications/ocelot/crates/ocelot_g) -->
+<!-- where we left off: bash(. "$HOME/.cargo/env" && cd /mnt/storage/code/Public/Applicat) — bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) bash(. "$HOME/.cargo/env" cd /mnt/storage/code/Public/Applicat) -->
     NotRunni) — Now `server.rs`: store capabilities per session, gate requests on static+dynamic support, -->
    ) — Now completing `client.rs`: field init, send paths, capability storage, and the server-req -->
             server,
@@ -279,4 +279,4 @@ Done earlier today:
 - [x] 6. Vim macro recording
 - [x] 7. Real SFTP remote files
 - [x] 8. Extension activation events + contribution points
-- [~] 9. Inline blame gutter
+- [x] 9. Inline blame gutter
