@@ -7,7 +7,6 @@ use ocelot_core::{
     KeyChord, KeyCode, Keymap, Position, Range, TextEdit, ThemeRegistry, VimKeymap, VscodeKeymap,
 };
 use ocelot_extension_host::Registry;
-use regex::RegexBuilder;
 
 use crate::ai_worker::AiWorker;
 use crate::lsp_worker::LspWorker;
@@ -63,10 +62,17 @@ pub struct OcelotApp {
     split_orientation: SplitOrientation,
     show_global_search: bool,
     global_search_query: String,
-    global_search_results: Vec<(std::path::PathBuf, usize, String)>,
+    /// Hits from the background search, in the order `rg` reported them.
+    global_search_results: Vec<ocelot_core::search::SearchResult>,
     global_search_regex: bool,
     global_search_case_sensitive: bool,
-    global_search_use_ripgrep: bool,
+    /// Set when the last search failed, so the panel can say why instead of looking empty.
+    global_search_error: Option<String>,
+    /// True when results were cut off by the cap.
+    global_search_truncated: bool,
+    /// The query whose result we are waiting for, used to discard superseded results.
+    global_search_awaiting: Option<String>,
+    global_search: crate::search_worker::SearchWorker,
     // Terminal panel fields
     show_terminal: bool,
     terminal_output: Vec<String>,
@@ -352,7 +358,10 @@ impl OcelotApp {
             global_search_results: Vec::new(),
             global_search_regex: false,
             global_search_case_sensitive: false,
-            global_search_use_ripgrep: true,
+            global_search_error: None,
+            global_search_truncated: false,
+            global_search_awaiting: None,
+            global_search: crate::search_worker::SearchWorker::new(),
             // Terminal panel fields
             show_terminal: false,
             terminal_output: Vec::new(),
@@ -1497,135 +1506,106 @@ impl OcelotApp {
     }
 
     fn render_global_search(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Global Search");
+        ui.heading("Search");
         ui.horizontal(|ui| {
             ui.label("Query:");
-            ui.text_edit_singleline(&mut self.global_search_query);
+            let response = ui.text_edit_singleline(&mut self.global_search_query);
+            // Searching as you type is what the field is for; the worker supersedes the
+            // previous query, so this does not pile up processes.
+            if response.changed() {
+                self.start_global_search();
+            }
             if ui.button("Search").clicked() {
-                self.run_global_search();
+                self.start_global_search();
             }
         });
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.global_search_regex, "Regex");
             ui.checkbox(&mut self.global_search_case_sensitive, "Case sensitive");
-            ui.checkbox(&mut self.global_search_use_ripgrep, "Use ripgrep");
         });
         ui.separator();
+
+        if let Some(message) = self.global_search_error.clone() {
+            ui.colored_label(egui::Color32::from_rgb(220, 120, 120), message);
+            ui.separator();
+        }
+
+        // One collapsible section per file, which is how results actually get read.
         egui::ScrollArea::vertical()
             .max_height(400.0)
             .show(ui, |ui| {
-                let results = self.global_search_results.clone();
-                for (path, line, preview) in &results {
-                    let label = format!("{}:{} {}", path.display(), line, preview);
-                    if ui.selectable_label(false, label).clicked() {
-                        self.load_file(path);
-                    }
+                let hits: Vec<ocelot_core::search::SearchResult> =
+                    self.global_search_results.clone();
+                let grouped = ocelot_core::search::group_by_file(&hits);
+                if grouped.is_empty() && self.global_search_error.is_none() {
+                    ui.weak("No matches");
+                }
+                for (file, hits) in grouped {
+                    let header = format!("{} ({})", file, hits.len());
+                    egui::CollapsingHeader::new(header)
+                        .default_open(hits.len() <= 10)
+                        .show(ui, |ui| {
+                            for hit in hits {
+                                let label =
+                                    format!("{}: {}", hit.line_number, hit.line_content.trim());
+                                if ui.selectable_label(false, label).clicked() {
+                                    self.load_file(std::path::Path::new(&hit.file_path));
+                                }
+                            }
+                        });
+                }
+                if self.global_search_truncated {
+                    ui.separator();
+                    ui.weak("Showing the first results only; narrow the query to see more.");
                 }
             });
     }
 
-    fn run_global_search(&mut self) {
+    /// Kick off a search on the background worker.
+    ///
+    /// Returns immediately: the result is collected by `tick_global_search` once the worker
+    /// is done, so the UI thread never blocks on `rg`.
+    fn start_global_search(&mut self) {
         self.global_search_results.clear();
-        if self.global_search_query.is_empty() {
+        self.global_search_error = None;
+        self.global_search_truncated = false;
+        self.global_search_awaiting = None;
+
+        let query = self.global_search_query.clone();
+        if query.trim().is_empty() {
+            self.global_search.cancel();
             return;
         }
-
-        if self.global_search_use_ripgrep {
-            if let Some(root) = self.workspace_root.clone() {
-                self.run_ripgrep_search(&root);
-                return;
-            }
-        }
-
-        let pattern = if self.global_search_regex {
-            match RegexBuilder::new(&self.global_search_query)
-                .case_insensitive(!self.global_search_case_sensitive)
-                .build()
-            {
-                Ok(re) => Some(re),
-                Err(_) => {
-                    self.status = "Invalid regex".to_string();
-                    return;
-                }
-            }
-        } else {
-            None
+        let Some(root) = self.workspace_root.clone() else {
+            self.global_search_error = Some("Open a folder to search across files.".to_string());
+            return;
         };
 
-        let paths = self.tree_panel.tree.all_file_paths();
-        for path in paths {
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                for (i, line) in text.lines().enumerate() {
-                    let matched = if let Some(ref re) = pattern {
-                        re.is_match(line)
-                    } else if self.global_search_case_sensitive {
-                        line.contains(&self.global_search_query)
-                    } else {
-                        line.to_lowercase()
-                            .contains(&self.global_search_query.to_lowercase())
-                    };
-                    if matched {
-                        let preview = if line.len() > 80 {
-                            format!("{}...", &line[..80])
-                        } else {
-                            line.to_string()
-                        };
-                        self.global_search_results
-                            .push((path.clone(), i + 1, preview));
-                    }
-                }
-            }
-        }
-        self.status = format!(
-            "Global search found {} results",
-            self.global_search_results.len()
-        );
+        let options = ocelot_core::search::SearchOptions {
+            case_sensitive: self.global_search_case_sensitive,
+            regex: self.global_search_regex,
+            max_results: ocelot_core::search::DEFAULT_MAX_RESULTS,
+        };
+        self.global_search_awaiting = Some(query.clone());
+        self.global_search.search(query, root, options);
     }
 
-    fn run_ripgrep_search(&mut self, root: &std::path::Path) {
-        let mut cmd = std::process::Command::new("rg");
-        cmd.arg("--line-number")
-            .arg("--with-filename")
-            .arg("--no-heading")
-            .arg("--color=never");
-        if !self.global_search_case_sensitive {
-            cmd.arg("-i");
-        }
-        if self.global_search_regex {
-            cmd.arg("-e");
-        } else {
-            cmd.arg("-F");
-        }
-        cmd.arg(&self.global_search_query).current_dir(root);
-        let output = match cmd.output() {
-            Ok(out) => out,
-            Err(_) => {
-                self.status = "ripgrep not available; falling back".to_string();
-                self.global_search_use_ripgrep = false;
-                self.run_global_search();
-                return;
-            }
+    /// Collect a finished search if one is ready. Called from the UI tick.
+    fn tick_global_search(&mut self) {
+        let Some(outcome) = self.global_search.try_recv() else {
+            return;
         };
-        if !output.status.success() {
-            self.status = "ripgrep search returned no results".to_string();
+        // Drop a result whose query is no longer the one in the box, so a slower earlier
+        // search cannot overwrite the results of a later one.
+        if self.global_search_awaiting.as_deref() != Some(outcome.query.as_str()) {
             return;
         }
-        let text = String::from_utf8_lossy(&output.stdout);
-        for line in text.lines() {
-            let mut parts = line.splitn(3, ':');
-            let file = parts.next().unwrap_or("");
-            let line_no = parts
-                .next()
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
-            let preview = parts.next().unwrap_or("").to_string();
-            self.global_search_results
-                .push((root.join(file), line_no, preview));
+        self.global_search_awaiting = None;
+        self.global_search_truncated = outcome.truncated;
+        match outcome.error {
+            Some(e) => self.global_search_error = Some(e.to_string()),
+            None => self.global_search_results = outcome.results,
         }
-        self.status = format!(
-            "Global search found {} results",
-            self.global_search_results.len()
-        );
     }
 
     /// Handle an egui raw input event for keybindings.
@@ -1747,6 +1727,7 @@ impl OcelotApp {
                     }
                     "workbench.action.globalSearch" => {
                         self.show_global_search = true;
+                        self.start_global_search();
                     }
                     "workbench.action.quit" => {}
                     "workbench.view.explorer" => {
@@ -4028,6 +4009,9 @@ impl eframe::App for OcelotApp {
                 self.handle_event(event);
             }
         });
+        // Collect a finished workspace search. Non-blocking: it only fires once the worker
+        // has actually produced a result.
+        self.tick_global_search();
         egui::CentralPanel::default().show(ctx, |ui| {
             self.ui(ui);
         });
@@ -4045,6 +4029,85 @@ mod tests {
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
         assert_eq!(app.buffer.len_lines(), 3);
+    }
+
+    /// Drive a real workspace search through the app's own wiring.
+    ///
+    /// `HeadlessContext::run` renders one pass without calling `update`, so the tick is
+    /// invoked explicitly here; everything else (worker, options, result handling) is the
+    /// production path.
+    #[test]
+    fn global_search_runs_end_to_end_and_opens_a_hit() {
+        if std::process::Command::new("rg")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping: rg not on PATH");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("a.txt"), "first line\nNEEDLE here\nlast\n")
+            .expect("write fixture");
+
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.workspace_root = Some(dir.path().to_path_buf());
+        app.global_search_query = "NEEDLE".to_string();
+        app.start_global_search();
+        assert!(
+            app.global_search_awaiting.is_some(),
+            "a search should be in flight"
+        );
+
+        // Bounded wait: poll the app's own tick rather than blocking.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while app.global_search_awaiting.is_some() && std::time::Instant::now() < deadline {
+            app.tick_global_search();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert!(
+            app.global_search_error.is_none(),
+            "search reported an error: {:?}",
+            app.global_search_error
+        );
+        assert_eq!(app.global_search_results.len(), 1, "expected one hit");
+        let (line_number, line_content, file_path) = {
+            let hit = &app.global_search_results[0];
+            (
+                hit.line_number,
+                hit.line_content.clone(),
+                std::path::PathBuf::from(&hit.file_path),
+            )
+        };
+        assert_eq!(line_number, 2);
+        assert_eq!(line_content, "NEEDLE here");
+
+        // The reported path must be openable, which is what clicking a result does.
+        app.load_file(&file_path);
+        assert!(app.buffer.text().contains("NEEDLE here"));
+    }
+
+    #[test]
+    fn global_search_without_a_workspace_reports_why() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.workspace_root = None;
+        app.global_search_query = "anything".to_string();
+        app.start_global_search();
+        assert!(
+            app.global_search_error.is_some(),
+            "the panel must explain that a folder is needed"
+        );
+    }
+
+    #[test]
+    fn an_empty_query_clears_results_without_spawning_a_search() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.workspace_root = Some(std::path::PathBuf::from("/tmp"));
+        app.global_search_query = "   ".to_string();
+        app.start_global_search();
+        assert!(app.global_search_awaiting.is_none());
+        assert!(app.global_search_results.is_empty());
     }
 
     #[test]

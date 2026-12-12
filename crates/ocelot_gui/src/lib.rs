@@ -4,6 +4,7 @@ pub mod ai_worker;
 pub mod app;
 pub mod lsp_worker;
 pub mod scm_panel;
+pub mod search_worker;
 pub mod shell;
 pub mod telemetry;
 pub mod tree_panel;
