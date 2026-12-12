@@ -262,9 +262,21 @@ Done earlier today:
 - [x] 10. Add palette recents, keybindings editor, notifications, and output console
 - [x] 11. Publish real release artifacts with site-matching filenames
 - [x] 12. Finish public website and fix broken Download links
-- [~] Finish public website; fix Download links (align release workflow output ↔ site hrefs, publish real artifacts)
+- [x] Finish public website; fix Download links (align release workflow output ↔ site hrefs, publish real artifacts)
 - [x] 9. Add activity bar and switchable side panels
 - [x] 10. Extend status bar and command palette
 - [x] 11. Add keyboard shortcuts editor
 - [x] 12. Add notification toasts and output/debug console panel
 - [x] Prepare the briefing for this request:
+
+## Ocelot VS Code parity: features 1-9 batch
+
+- [~] 1. Fuzzy file finder (Ctrl+P)
+- [ ] 2. Workspace-wide search (Ctrl+Shift+F)
+- [ ] 3. Rename symbol via LSP
+- [ ] 4. Code lens / inline reference counts
+- [ ] 5. Bracket pair colorization
+- [ ] 6. Vim macro recording
+- [ ] 7. Real SFTP remote files
+- [ ] 8. Extension activation events + contribution points
+- [ ] 9. Inline blame gutter
