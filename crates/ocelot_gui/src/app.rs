@@ -91,6 +91,9 @@ pub struct OcelotApp {
     // Code actions fields
     show_code_actions: bool,
     code_actions: Vec<serde_json::Value>,
+    // Rename symbol fields
+    show_rename: bool,
+    rename_new_name: String,
     // Signature help fields
     show_signature_help: bool,
     signature_label: String,
@@ -313,6 +316,8 @@ impl OcelotApp {
             pending_reference_jump: None,
             show_code_actions: false,
             code_actions: Vec::new(),
+            show_rename: false,
+            rename_new_name: String::new(),
             show_signature_help: false,
             signature_label: String::new(),
             signature_doc: String::new(),
@@ -678,6 +683,19 @@ impl OcelotApp {
                     }
                     _ => {}
                 }
+            } else if result.method == "textDocument/rename" {
+                match (&result.data, &result.error) {
+                    (Some(data), None) => {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            self.apply_workspace_edit(&value);
+                            self.status = "Renamed".to_string();
+                        }
+                    }
+                    (None, Some(err)) => {
+                        self.status = format!("LSP rename error: {err}");
+                    }
+                    _ => {}
+                }
             } else if result.method == "textDocument/codeAction" {
                 match (&result.data, &result.error) {
                     (Some(data), None) => {
@@ -967,6 +985,10 @@ impl OcelotApp {
 
         if self.show_file_finder {
             self.render_file_finder(ui);
+        }
+
+        if self.show_rename {
+            self.render_rename(ui);
         }
 
         self.render_notifications(ui);
@@ -1478,6 +1500,10 @@ impl OcelotApp {
                         self.show_file_finder = true;
                         self.file_finder_filter.clear();
                         self.file_finder_results.clear();
+                    }
+                    "editor.action.rename" => {
+                        self.show_rename = true;
+                        self.rename_new_name.clear();
                     }
                     "workbench.action.find" => {
                         self.show_find_replace = true;
@@ -2109,6 +2135,38 @@ impl OcelotApp {
                         }
                     }
                 });
+            });
+    }
+
+    fn render_rename(&mut self, ui: &mut egui::Ui) {
+        egui::Window::new("Rename Symbol")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 120.0))
+            .show(ui.ctx(), |ui| {
+                let response = ui.text_edit_singleline(&mut self.rename_new_name);
+                let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Rename").clicked() || (response.lost_focus() && enter_pressed) {
+                    if let Some(root) = self.workspace_root.clone() {
+                        if let Some(path) = self.file_path.clone() {
+                            if let Some(cursor) = self.cursors.cursors().first() {
+                                self.lsp_worker.rename(
+                                    root,
+                                    path,
+                                    cursor.pos.line as u32,
+                                    cursor.pos.column as u32,
+                                    self.rename_new_name.clone(),
+                                );
+                            }
+                        }
+                    }
+                    self.show_rename = false;
+                    self.rename_new_name.clear();
+                }
+                if ui.button("Cancel").clicked() {
+                    self.show_rename = false;
+                    self.rename_new_name.clear();
+                }
             });
     }
 

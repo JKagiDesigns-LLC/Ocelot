@@ -91,6 +91,13 @@ enum LspRequest {
         line: u32,
         character: u32,
     },
+    Rename {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+        new_name: String,
+    },
     CustomRequest {
         workspace_root: PathBuf,
         file_path: PathBuf,
@@ -304,18 +311,36 @@ impl LspWorker {
                                         .await;
                                     (method, res)
                                 }
+                                LspRequest::Rename {
+                                    workspace_root,
+                                    file_path,
+                                    line,
+                                    character,
+                                    new_name,
+                                } => {
+                                    let method = "textDocument/rename".to_string();
+                                    let params = serde_json::json!({
+                                        "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                        "position": { "line": line, "character": character },
+                                        "newName": new_name,
+                                    });
+                                    let res = manager
+                                        .request(&workspace_root, &file_path, &method, params)
+                                        .await;
+                                    (method, res)
+                                }
                                 LspRequest::CustomRequest {
-                                  workspace_root,
-                                  file_path,
-                                  method,
-                                  params,
-                              } => {
-                                  let res = manager
-                                      .request(&workspace_root, &file_path, &method, params)
-                                      .await;
-                                  (method, res)
-                              }
-                          };
+                                    workspace_root,
+                                    file_path,
+                                    method,
+                                    params,
+                                } => {
+                                    let res = manager
+                                        .request(&workspace_root, &file_path, &method, params)
+                                        .await;
+                                    (method, res)
+                                }
+                            };
                         let (error, data) = match result {
                             Ok(value) => (None, Some(value.to_string())),
                             Err(e) => (Some(e.to_string()), None),
@@ -477,6 +502,23 @@ impl LspWorker {
             file_path,
             line,
             character,
+        });
+    }
+
+    pub fn rename(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+        new_name: String,
+    ) {
+        let _ = self.request_tx.send(LspRequest::Rename {
+            workspace_root,
+            file_path,
+            line,
+            character,
+            new_name,
         });
     }
 

@@ -272,8 +272,8 @@ Done earlier today:
 ## Ocelot VS Code parity: features 1-9 batch
 
 - [x] 1. Fuzzy file finder (Ctrl+P)
-- [~] 2. Workspace-wide search (Ctrl+Shift+F)
-- [ ] 3. Rename symbol via LSP
+- [x] 2. Workspace-wide search (Ctrl+Shift+F)
+- [~] 3. Rename symbol via LSP
 - [ ] 4. Code lens / inline reference counts
 - [ ] 5. Bracket pair colorization
 - [ ] 6. Vim macro recording
