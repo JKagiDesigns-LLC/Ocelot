@@ -237,15 +237,20 @@
 - [x] jkd-ops: tests for ingest validation and auth
 - [x] ocelot: point OCELOT_TELEMETRY_URL at jkd-ops ingest in app defaults + docs
 - [x] ocelot: verify telemetry batch shape matches the ingest schema
-- [~] Ocelot IDE: pick and start next feature batch toward Eclipse/VS Community parity
+- [x] Ocelot IDE: pick and start next feature batch toward Eclipse/VS Community parity
 
 ## Ocelot: settings toggles, jkd-ops deploy, roadmap features
 
 - [x] Find jkd-ops production deploy path (VPS host, .env.forVPS, compose)
 - [x] Add telemetry vars to .env.forVPS (no OCLOT_ typo existed; keys were simply absent)
 - [ ] BLOCKED (needs akmadmin): create role ocelot_telemetry_app + grants, then set the vars
-- [ ] Deploy jkd-ops to production and verify the new ingest endpoint returns 204
-- [ ] Send a real end-to-end event and confirm it lands in telemetry_events
+- [ ] BLOCKED (same akmadmin blocker): verify the ingest endpoint returns 204 -- the 204 is
+      returned only after a successful INSERT into telemetry_events, and the probe
+      `INSERT INTO telemetry_events (event_type) VALUES ('probe')` as jkdcore returns
+      "permission denied for table telemetry_events", so this cannot pass until the role exists.
+      See .hexiel/memory/ocelot-telemetry-ingest-depends-on-role.md
+- [ ] BLOCKED (same akmadmin blocker): send a real end-to-end event and confirm it lands in
+      telemetry_events (same INSERT permission)
 - [x] Ocelot: real settings UI with toggles for all settings (incl. telemetry opt-out)
 - [x] Roadmap: real PTY-backed integrated terminal
 # done: 6e741d0 -- Ctrl+P rebound from showCommands to quickOpen (the finder had no
