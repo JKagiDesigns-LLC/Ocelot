@@ -342,3 +342,23 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
       more, file-plus, folder-plus, fold, panel-bottom, book-open, chevron-up).
 - [x] Removed the stray duplicate `ocelot_gui/` directory at the repository root.
 - [x] Gates: fmt, clippy -D warnings and the full test suite are green; committed and pushed.
+
+## Ocelot: self-update for installed builds + local install
+
+- [x] The updater could only report a newer semver tag; the rolling `continuous` release
+      carries none, so an installed app could never see an update. It now installs too:
+      build.rs stamps the commit each binary was made from, the continuous check compares
+      that against the mirror's head commit, and `install_update` downloads this
+      platform's archive, extracts it, refuses to swap in a binary that does not answer
+      `--build-info`, keeps the old executable aside, renames atomically on unix, and
+      clears the staging tree.
+- [x] Status bar's update item and a palette command start the install; a prompt offers
+      Restart now / Later once the new binary is in place (the running process keeps its
+      old inode until restarted).
+- [x] `ocelot --version`, `--build-info` and `--self-update` expose the same path to
+      scripts and to the updater's verification of a staged binary.
+- [x] Installed on this machine through the tarball installer (`PREFIX=$HOME/.local`
+      install.sh): binary in ~/.local/bin, desktop entry and icon in place.
+- [x] End-to-end proof: installed a build stamped with the previous commit, waited for
+      the release pipeline to produce a synced build, ran `ocelot --self-update`, and
+      confirmed the installed binary's commit changed to the release's.
