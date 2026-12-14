@@ -949,3 +949,38 @@ tr:nth-child(even) td {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* --- marketplace search field ------------------------------------------------- */
+
+#extension-search {
+  margin-bottom: 18px;
+  max-width: 520px;
+}
+
+#extension-search label {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+
+#extension-search input[type="search"] {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-alt);
+  color: var(--text);
+  font-size: 14px;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+#extension-search input[type="search"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(0, 122, 204, 0.25);
+}
