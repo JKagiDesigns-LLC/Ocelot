@@ -278,6 +278,10 @@ pub fn install_update(release: &ReleaseInfo) -> Result<InstalledUpdate, UpdateEr
     let commit = staged_build_commit(&staged)?;
     std::fs::copy(&exe, staging.join("ocelot.previous")).ok();
     swap_into_place(&staged, &exe)?;
+    // The staging tree has served its purpose; leaving an extracted archive beside the
+    // executable in the user's bin directory would be litter, and the old build stays
+    // recoverable from the release feed regardless.
+    let _ = std::fs::remove_dir_all(&staging);
     Ok(InstalledUpdate {
         commit,
         exe: exe.clone(),
