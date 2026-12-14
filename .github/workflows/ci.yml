@@ -20,6 +20,22 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # ssh2 -> libssh2-sys -> openssl-sys needs OpenSSL headers and libs; the Ubuntu
+      # image ships them, the mac and Windows images do not, so without this step the
+      # quality gates fail on those platforms before any test runs.
+      - name: Install OpenSSL (macOS)
+        if: matrix.os == 'macos-latest'
+        run: brew install openssl@3
+      - name: Point openssl-sys at OpenSSL (macOS)
+        if: matrix.os == 'macos-latest'
+        run: echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Install OpenSSL (Windows)
+        if: matrix.os == 'windows-latest'
+        run: vcpkg install openssl:x64-windows
+      - name: Point openssl-sys at OpenSSL (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_ENV -Value "OPENSSL_DIR=$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Clippy

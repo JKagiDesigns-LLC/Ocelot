@@ -439,3 +439,27 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
       Acceptance: a push to main finishes with every non-allow_failure job
       green (or intentionally skipped), and the GHA Release run completes on
       all four platforms.
+
+## Runner work: done today (2026-12-14)
+
+- [x] Root cause of the dead mac/Windows GHA builds found from the job
+      logs: `ssh2 -> libssh2-sys -> openssl-sys` needs OpenSSL headers; the
+      ubuntu image ships them, mac/windows do not. ci.yml and release.yml now
+      install OpenSSL (brew openssl@3 on mac, vcpkg on windows) and point
+      openssl-sys at it via OPENSSL_DIR.
+- [x] macOS GitLab runner registered (project runner id 61422562, tag
+      `macos`, run_untagged false) and running on macmini: gitlab-runner
+      19.5.5 arm64 binary (the release "download" URL is an interstitial to
+      an S3 link; the binary itself is `gitlab-runner-darwin-arm64`), config
+      in ~/.gitlab-runner/config.toml, started detached; a LaunchAgent plist
+      is installed for login persistence (launchd over ssh stayed at "spawn
+      scheduled", so the detached process is what is actually serving today).
+- [x] test-macos no longer pins the unavailable `saas-macos-medium-m1` tag;
+      it now uses `macos` so the macmini runner claims it.
+- [ ] Windows runner: still needs the macmini QEMU/UTM decision (disk or
+      external drive), or dropping test-windows in favour of the now-fixed
+      GHA windows job. Runner token for 61422562 was created and used; rotate
+      it if that transcript is ever shared.
+- [ ] Verify: next pipeline's test-macos should run on macmini instead of
+      pending; GHA Release ci+release runs should pass mac and windows build
+      steps with the OpenSSL steps in place.

@@ -73,11 +73,13 @@ test-windows:
     - cargo test --all-targets
   allow_failure: true
 
-# Shared-runner macOS job (best-effort). Same notes as test-windows.
+# macOS job, served by the self-hosted `macos` runner on macmini. It used to
+# pin `saas-macos-medium-m1`, which this namespace cannot use, so it sat
+# pending forever and the pipeline never reported an overall success.
 test-macos:
   stage: test
   tags:
-    - saas-macos-medium-m1
+    - macos
   before_script:
     - rustup target add x86_64-apple-darwin
     - rustup target add aarch64-apple-darwin
