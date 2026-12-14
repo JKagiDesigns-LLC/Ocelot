@@ -380,3 +380,8 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 - [x] build.rs watched nothing, so incremental builds kept a stale commit stamp;
       .git is watched now.
 - [x] Installed the e2dd813 build for real so the next push is an update to apply.
+- [x] Desktop testing exposed the updater's two failures: any commit difference counted
+      as "newer" (commit ids have no order), so a lagging feed served an older archive
+      and the install downgraded the app; and an installed update waited for a click.
+      Build times are stamped now and an older archive is refused; with nothing unsaved
+      the app execs the new binary two seconds after the install toast.
