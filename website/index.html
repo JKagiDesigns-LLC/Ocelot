@@ -71,10 +71,10 @@
         <div class="hero-badge">Now in preview — v0.1.0</div>
         <h1>Code at native speed.</h1>
         <p class="tagline">
-          Ocelot is a code editor built in Rust with a native GUI — no Electron
-          runtime, no garbage collector. VSCode-compatible extensions,
-          first-class language servers, and an AI assistant that works with any
-          provider.
+          Ocelot is the free, fast alternative to VS Code: a native Rust
+          editor with no Electron runtime and no garbage collector. Your VS
+          Code extensions keep working, your keybindings stay home, and
+          keystrokes land in under 10&nbsp;ms.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#download">Download preview</a>
@@ -155,6 +155,62 @@
               is open source under the PolyForm Noncommercial license.
             </p>
           </div>
+        </div>
+      </section>
+
+      <section class="section" id="extensions">
+        <h2>Runs your VS Code extensions</h2>
+        <p>
+          One search box in the editor queries the Ocelot marketplace and the
+          VS Code ecosystem at the same time; every result wears a chip naming
+          where it came from, and <strong>Install</strong> works right in the
+          IDE from either side.
+        </p>
+        <div class="card-grid">
+          <div class="card">
+            <h3>Combined search</h3>
+            <p>
+              The Ocelot marketplace and the VS Code ecosystem (Open VSX)
+              answered together, each result tagged with its source so you
+              always know what you are installing.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Install in one click</h3>
+            <p>
+              <code>.vsix</code> packages download, pass the sandboxed
+              importer's validation and load into the extension host without
+              leaving the editor.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Why Open VSX</h3>
+            <p>
+              The Microsoft gallery API's terms forbid third-party clients, so
+              every VS Code fork — VSCodium, Theia — uses Open VSX: the same
+              catalog, a proper API, and real download counts.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Native first-party packages</h3>
+            <p>
+              Signed <code>.ocx</code> archives run in the same sandbox. The
+              extensions people install most become native builds first —
+              ranked by real install data, not guesses.
+            </p>
+          </div>
+        </div>
+        <div class="callout">
+          <strong>What is compatible today:</strong> VS Code keybindings, 100+
+          themes, LSP-driven completion, diagnostics and refactoring, and VS
+          Code extensions through the sandboxed importer. Extensions that lean
+          on VS Code's private internals are the known gap; the proposed-API
+          surface grows release by release.
+        </div>
+        <div class="cta-row">
+          <a class="btn btn-secondary" href="marketplace.html"
+            >Browse the marketplace</a
+          >
         </div>
       </section>
 
