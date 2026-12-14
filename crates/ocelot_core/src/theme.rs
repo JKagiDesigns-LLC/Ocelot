@@ -119,6 +119,56 @@ pub static DARK: std::sync::LazyLock<ThemeColors> = std::sync::LazyLock::new(|| 
     }
 });
 
+/// Ocelot Night: Dark+'s syntax palette on much darker surfaces, with every chrome key
+/// the workbench reads so the widget painting does not fall back to Dark+ greys. This is
+/// the default theme; `dark` stays available as the literal VS Code Dark+ reference.
+pub static OCELOT_NIGHT: std::sync::LazyLock<ThemeColors> = std::sync::LazyLock::new(|| {
+    theme_from_static! {
+        "editor.background": "#141414",
+        "editor.foreground": "#D4D4D4",
+        "editorLineNumber.foreground": "#6E6E6E",
+        "editorLineNumber.activeForeground": "#C6C6C6",
+        "editor.selectionBackground": "#1E3F5E",
+        "editorCursor.foreground": "#D4D4D4",
+        "editorWhitespace.foreground": "#2E2E2E",
+        "editorIndentGuide.background": "#2A2A2A",
+        "editorIndentGuide.activeBackground": "#5A5A5A",
+        "statusBar.background": "#005A9E",
+        "statusBar.foreground": "#FFFFFF",
+        "activityBar.background": "#101010",
+        "activityBar.foreground": "#FFFFFF",
+        "activityBar.activeBorder": "#005A9E",
+        "activityBar.inactiveForeground": "#6E6E6E",
+        "sideBar.background": "#1A1A1A",
+        "sideBar.foreground": "#C4C4C4",
+        "titleBar.activeBackground": "#1A1A1A",
+        "titleBar.activeForeground": "#C4C4C4",
+        "descriptionForeground": "#8A8A8A",
+        "list.hoverBackground": "#232323",
+        "list.activeSelectionBackground": "#062E4E",
+        "list.inactiveSelectionBackground": "#1E1E1E",
+        "textLink.foreground": "#2E7CC9",
+        "text": "#D4D4D4",
+        "string": "#CE9178",
+        "string.regexp": "#D16969",
+        "comment": "#6A9955",
+        "keyword": "#569CD6",
+        "keyword.control": "#C586C0",
+        "storage.type": "#569CD6",
+        "storage.modifier": "#569CD6",
+        "entity.name.type": "#4EC9B0",
+        "entity.name.function": "#DCDCAA",
+        "entity.name.namespace": "#4EC9B0",
+        "variable": "#9CDCFE",
+        "variable.parameter": "#9CDCFE",
+        "constant": "#4FC1FF",
+        "constant.numeric": "#B5CEA8",
+        "support.type": "#4EC9B0",
+        "support.function": "#DCDCAA",
+        "invalid": "#F44747",
+    }
+});
+
 pub static LIGHT: std::sync::LazyLock<ThemeColors> = std::sync::LazyLock::new(|| {
     theme_from_static! {
         "editor.background": "#FFFFFF",
@@ -5554,6 +5604,7 @@ impl ThemeRegistry {
     pub fn with_builtins() -> Self {
         let mut themes = HashMap::new();
         themes.insert("dark".to_string(), DARK.clone());
+        themes.insert("ocelot-night".to_string(), OCELOT_NIGHT.clone());
         themes.insert("light".to_string(), LIGHT.clone());
         themes.insert("high-contrast".to_string(), HIGH_CONTRAST.clone());
         themes.insert("monokai".to_string(), MONOKAI.clone());

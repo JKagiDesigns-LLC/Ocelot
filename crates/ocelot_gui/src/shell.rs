@@ -70,6 +70,12 @@ impl Shell {
 
 impl eframe::App for Shell {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // The keymap engine lives outside egui's event system: hand it every key event
+        // first, so chords and VIM commands fire before the widgets claim the key.
+        let events: Vec<egui::Event> = ctx.input(|i| i.events.clone());
+        for event in &events {
+            self.app.handle_event(event);
+        }
         egui::CentralPanel::default().show(ctx, |ui| {
             self.app.ui(ui);
         });

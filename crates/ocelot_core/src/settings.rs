@@ -102,7 +102,7 @@ impl Default for EditorSettings {
             line_numbers: true,
             word_wrap: false,
             tab_size: 4,
-            theme: "dark".to_string(),
+            theme: "ocelot-night".to_string(),
             keymap: "vscode".to_string(),
             keybindings: Vec::new(),
             ai_provider: "ollama".to_string(),
@@ -369,7 +369,8 @@ mod tests {
     fn missing_file_returns_defaults() {
         let path = Path::new("/nonexistent/ocelot/settings.toml");
         let settings = EditorSettings::from_file(path).unwrap();
-        assert_eq!(settings.theme, "dark");
+        // The default is the darker workbench palette, not literal VS Code Dark+.
+        assert_eq!(settings.theme, "ocelot-night");
         assert!(settings.line_numbers);
     }
 

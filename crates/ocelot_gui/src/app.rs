@@ -118,6 +118,9 @@ pub struct OcelotApp {
     /// Set once an update has been installed; the running process is still the old one
     /// until the restart the user approves.
     update_installed: Option<String>,
+    /// Set when a key fired a command or arrived outside insert mode: the frame's text
+    /// events are dropped so the command never also types itself into the buffer.
+    drop_text_events: bool,
     debug_config: String,
     debug_running: bool,
     debug_status: String,
@@ -481,6 +484,7 @@ impl OcelotApp {
             last_release: None,
             install_receiver: None,
             update_installed: None,
+            drop_text_events: false,
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
@@ -949,6 +953,14 @@ impl OcelotApp {
         };
         ui.ctx()
             .send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // VIM modes and fired commands own the keyboard: drop the frame's text events
+        // here, before any widget claims them, so a VIM command never also types
+        // itself into the buffer.
+        if self.drop_text_events {
+            self.drop_text_events = false;
+            ui.ctx()
+                .input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+        }
         // Escape dismisses the sidebar when nothing more urgent has focus, matching the
         // close button in the viewlet header.
         if self.sidebar_view.is_some()
@@ -1424,6 +1436,7 @@ impl OcelotApp {
 
         egui::SidePanel::left("activity_bar")
             .resizable(false)
+            .default_width(48.0)
             .show_inside(ui, |ui| {
                 self.render_activity_bar(ui);
             });
@@ -2355,9 +2368,14 @@ impl OcelotApp {
                 }
             }
             let action = self.keymap.handle_key(chord, mode).cloned();
+            let fired = action.is_some();
             if let Some(action) = action {
                 self.apply_action(action);
             }
+            // A key that fired a command, or any key while the editor is not in insert
+            // mode, is not typing: the frame's text events get dropped so the command
+            // never also inserts itself into the buffer.
+            self.drop_text_events |= fired || mode != InputMode::Insert;
         }
     }
 
@@ -2408,6 +2426,60 @@ impl OcelotApp {
                 egui::Key::F10 => KeyCode::F(10),
                 egui::Key::F11 => KeyCode::F(11),
                 egui::Key::F12 => KeyCode::F(12),
+                // Characters: the VSCode and VIM keymaps are built on them, so a key
+                // event that names a letter or symbol has to become its chord key.
+                egui::Key::Space => KeyCode::Char(' '),
+                egui::Key::Colon => KeyCode::Char(':'),
+                egui::Key::Comma => KeyCode::Char(','),
+                egui::Key::Backslash => KeyCode::Char('\\'),
+                egui::Key::Slash => KeyCode::Char('/'),
+                egui::Key::Questionmark => KeyCode::Char('?'),
+                egui::Key::OpenBracket => KeyCode::Char('['),
+                egui::Key::CloseBracket => KeyCode::Char(']'),
+                egui::Key::Backtick => KeyCode::Char('`'),
+                egui::Key::Minus => KeyCode::Char('-'),
+                egui::Key::Period => KeyCode::Char('.'),
+                egui::Key::Plus => KeyCode::Char('+'),
+                egui::Key::Equals => KeyCode::Char('='),
+                egui::Key::Semicolon => KeyCode::Char(';'),
+                egui::Key::Quote => KeyCode::Char('\''),
+                egui::Key::Pipe => KeyCode::Char('|'),
+                egui::Key::Num0 => KeyCode::Char('0'),
+                egui::Key::Num1 => KeyCode::Char('1'),
+                egui::Key::Num2 => KeyCode::Char('2'),
+                egui::Key::Num3 => KeyCode::Char('3'),
+                egui::Key::Num4 => KeyCode::Char('4'),
+                egui::Key::Num5 => KeyCode::Char('5'),
+                egui::Key::Num6 => KeyCode::Char('6'),
+                egui::Key::Num7 => KeyCode::Char('7'),
+                egui::Key::Num8 => KeyCode::Char('8'),
+                egui::Key::Num9 => KeyCode::Char('9'),
+                egui::Key::A => KeyCode::Char('a'),
+                egui::Key::B => KeyCode::Char('b'),
+                egui::Key::C => KeyCode::Char('c'),
+                egui::Key::D => KeyCode::Char('d'),
+                egui::Key::E => KeyCode::Char('e'),
+                egui::Key::F => KeyCode::Char('f'),
+                egui::Key::G => KeyCode::Char('g'),
+                egui::Key::H => KeyCode::Char('h'),
+                egui::Key::I => KeyCode::Char('i'),
+                egui::Key::J => KeyCode::Char('j'),
+                egui::Key::K => KeyCode::Char('k'),
+                egui::Key::L => KeyCode::Char('l'),
+                egui::Key::M => KeyCode::Char('m'),
+                egui::Key::N => KeyCode::Char('n'),
+                egui::Key::O => KeyCode::Char('o'),
+                egui::Key::P => KeyCode::Char('p'),
+                egui::Key::Q => KeyCode::Char('q'),
+                egui::Key::R => KeyCode::Char('r'),
+                egui::Key::S => KeyCode::Char('s'),
+                egui::Key::T => KeyCode::Char('t'),
+                egui::Key::U => KeyCode::Char('u'),
+                egui::Key::V => KeyCode::Char('v'),
+                egui::Key::W => KeyCode::Char('w'),
+                egui::Key::X => KeyCode::Char('x'),
+                egui::Key::Y => KeyCode::Char('y'),
+                egui::Key::Z => KeyCode::Char('z'),
                 _ => return None,
             };
             return Some(KeyChord {
@@ -2617,6 +2689,20 @@ impl OcelotApp {
                             self.macro_playback = chords.into_iter().rev().collect();
                         }
                     }
+                    "vim.motion.left" => self.vim_move(-1, 0),
+                    "vim.motion.right" => self.vim_move(1, 0),
+                    "vim.motion.up" => self.vim_move(0, -1),
+                    "vim.motion.down" => self.vim_move(0, 1),
+                    "vim.delete.char" => self.vim_delete_char(),
+                    "vim.undo" => self.undo_in_active_buffer(),
+                    "vim.redo" => self.redo_in_active_buffer(),
+                    "vim.commandLine" => {
+                        // VIM's `:` command line has no separate surface here; the
+                        // command palette is the workbench's command line.
+                        self.show_command_palette = true;
+                        self.command_palette_filter.clear();
+                        self.command_palette_selection = 0;
+                    }
                     _ => {
                         let found = self
                             .contributed_commands
@@ -2702,6 +2788,56 @@ impl OcelotApp {
             "Redo".to_string()
         } else {
             "Nothing to redo".to_string()
+        };
+    }
+
+    /// Move the cursor in VIM normal mode, clamped to the document like any VIM motion.
+    fn vim_move(&mut self, dcol: i64, drow: i64) {
+        let pos = self
+            .cursors
+            .cursors()
+            .first()
+            .map(|c| c.pos)
+            .unwrap_or(Position { line: 0, column: 0 });
+        let max_line = self.buffer.len_lines().saturating_sub(1) as i64;
+        let line = (pos.line as i64 + drow).clamp(0, max_line) as usize;
+        let column = (pos.column as i64 + dcol).max(0) as usize;
+        let offset = self.buffer.offset_of_position(Position { line, column });
+        let landed = self.buffer.position_of_offset(offset);
+        self.cursors = CursorSet::single(landed);
+        self.status = format!("Ln {}, Col {}", landed.line + 1, landed.column + 1);
+    }
+
+    /// VIM `x`: delete the character under the cursor, leaving the cursor in place.
+    fn vim_delete_char(&mut self) {
+        let pos = self
+            .cursors
+            .cursors()
+            .first()
+            .map(|c| c.pos)
+            .unwrap_or(Position { line: 0, column: 0 });
+        let mut deleted = false;
+        self.with_active_buffer_mut(|b| {
+            let offset = b.offset_of_position(pos);
+            let text = b.text();
+            if let Some(ch) = text[offset..].chars().next() {
+                let end = offset + ch.len_utf8();
+                let edit = TextEdit {
+                    range: Range {
+                        start: b.position_of_offset(offset),
+                        end: b.position_of_offset(end),
+                    },
+                    new_text: String::new(),
+                };
+                b.apply_edit(&edit);
+                deleted = true;
+            }
+        });
+        self.cursors = CursorSet::single(pos);
+        self.status = if deleted {
+            "Deleted char".to_string()
+        } else {
+            "Nothing to delete".to_string()
         };
     }
 
@@ -3108,18 +3244,18 @@ impl OcelotApp {
                 .unwrap_or_else(|| egui::Color32::from_rgb(fallback.0, fallback.1, fallback.2))
         };
 
-        let editor = col("editor.background", (30, 30, 30));
-        let sidebar = col("sideBar.background", (37, 37, 38));
-        let accent = col("activityBar.activeBorder", (0, 122, 204));
+        let editor = col("editor.background", (20, 20, 20));
+        let sidebar = col("sideBar.background", (26, 26, 26));
+        let accent = col("activityBar.activeBorder", (0, 90, 158));
         let fg = col("editor.foreground", (212, 212, 212));
-        let dim = col("descriptionForeground", (140, 140, 140));
-        let hover = col("list.hoverBackground", (42, 45, 46));
-        let selection = col("list.activeSelectionBackground", (4, 57, 94));
+        let dim = col("descriptionForeground", (138, 138, 138));
+        let hover = col("list.hoverBackground", (35, 35, 35));
+        let selection = col("list.activeSelectionBackground", (6, 46, 78));
 
         visuals.window_fill = sidebar;
         visuals.faint_bg_color = sidebar;
         visuals.extreme_bg_color = editor;
-        visuals.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(60, 60, 60));
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(45, 45, 45));
         visuals.window_rounding = egui::Rounding::same(6.0);
 
         let w = &mut visuals.widgets;
@@ -5387,6 +5523,83 @@ impl eframe::App for OcelotApp {
 mod tests {
     use super::*;
     use crate::shell::HeadlessContext;
+
+    /// The VSCode quick-open chord must survive the egui event translation: Ctrl+P
+    /// arrives as a Key event naming P, and the keymap stores it as lowercase 'p'.
+    #[test]
+    fn ctrl_p_opens_the_quick_open() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.handle_event(&egui::Event::Key {
+            key: egui::Key::P,
+            physical_key: Some(egui::Key::P),
+            modifiers: egui::Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+            pressed: true,
+            repeat: false,
+        });
+        assert!(
+            app.show_file_finder,
+            "Ctrl+P should open the quick-open file finder"
+        );
+    }
+
+    /// VIM motions are plain keys in normal mode; before the event translation grew
+    /// character keys, `j` never reached the keymap at all.
+    #[test]
+    fn vim_motions_fire_from_plain_keys_in_normal_mode() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.settings.keymap = "vim".to_string();
+        app.apply_keymap();
+        app.input_mode = InputMode::Normal;
+        app.handle_event(&egui::Event::Key {
+            key: egui::Key::J,
+            physical_key: Some(egui::Key::J),
+            modifiers: Default::default(),
+            pressed: true,
+            repeat: false,
+        });
+        assert_eq!(
+            app.cursors.cursors().first().map(|c| c.pos.line),
+            Some(1),
+            "j should move the cursor down one line"
+        );
+    }
+
+    /// A VIM command must not also type itself into the buffer, while insert-mode
+    /// typing must stay untouched.
+    #[test]
+    fn vim_keys_are_not_also_typed() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.settings.keymap = "vim".to_string();
+        app.apply_keymap();
+        app.input_mode = InputMode::Normal;
+        app.handle_event(&egui::Event::Key {
+            key: egui::Key::J,
+            physical_key: Some(egui::Key::J),
+            modifiers: Default::default(),
+            pressed: true,
+            repeat: false,
+        });
+        assert!(
+            app.drop_text_events,
+            "a normal-mode key must not reach the text editor"
+        );
+        app.input_mode = InputMode::Insert;
+        app.drop_text_events = false;
+        app.handle_event(&egui::Event::Key {
+            key: egui::Key::J,
+            physical_key: Some(egui::Key::J),
+            modifiers: Default::default(),
+            pressed: true,
+            repeat: false,
+        });
+        assert!(
+            !app.drop_text_events,
+            "insert-mode typing must not be silenced"
+        );
+    }
 
     #[test]
     fn headless_ui_does_not_panic() {
