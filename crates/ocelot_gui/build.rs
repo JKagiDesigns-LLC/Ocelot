@@ -24,4 +24,9 @@ fn main() {
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=OCLOT_BUILD_COMMIT={commit}");
     println!("cargo:rerun-if-env-changed=OCLOT_BUILD_COMMIT");
+    // Emitting any rerun trigger switches cargo out of its default re-run-every-build
+    // behavior, so the repository has to be watched explicitly: without this an
+    // incremental build keeps the commit stamped by the first build of the tree, and
+    // `--build-info` (and the updater's continuous check) compare against a stale id.
+    println!("cargo:rerun-if-changed=.git");
 }
