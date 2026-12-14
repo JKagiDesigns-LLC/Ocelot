@@ -5,6 +5,10 @@
 (() => {
   "use strict";
 
+  // Mark the document as scripted so the reveal CSS (which hides content
+  // until it scrolls into view) only applies when something can unhide it.
+  document.documentElement.classList.add("js");
+
   // --- reveal on scroll -----------------------------------------------------
   // Cards, sections and carousel copies fade up once as they enter the
   // viewport; the observer unobserves itself per element so it fires once.

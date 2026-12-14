@@ -539,9 +539,12 @@ tr:nth-child(even) td {
 
 /* --- reveal on scroll ------------------------------------------------------- */
 
-.section,
-.card,
-.carousel {
+/* The hidden state only exists once site.js has marked the document as
+   scripted; a page without JavaScript (or before the script runs) shows
+   everything instead of a blank body. */
+.js .section,
+.js .card,
+.js .carousel {
   opacity: 0;
   transform: translateY(14px);
   transition:
@@ -549,9 +552,9 @@ tr:nth-child(even) td {
     transform 420ms ease;
 }
 
-.section.revealed,
-.card.revealed,
-.carousel.revealed {
+.js .section.revealed,
+.js .card.revealed,
+.js .carousel.revealed {
   opacity: 1;
   transform: none;
 }
@@ -916,9 +919,9 @@ tr:nth-child(even) td {
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
-  .section,
-  .card,
-  .carousel {
+  .js .section,
+  .js .card,
+  .js .carousel {
     opacity: 1;
     transform: none;
   }
