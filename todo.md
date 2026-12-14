@@ -402,6 +402,22 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
          or drop them since GitHub Actions already builds all four platforms);
       3. until then, mark those two jobs `allow_failure` with a comment so a
          green pipeline is not a lie.
+      Platform-runner plan (owner's suggestion, verified 2026-12-14):
+      - `ssh macmini` reaches a Darwin arm64 / macOS 27.2 box: the macOS
+        runner belongs there. It has NO brew, NO qemu and NO gitlab-runner
+        yet, so step one is bootstrapping tooling (gitlab-runner binary from
+        gitlab's releases page, or brew if the owner wants it installed).
+      - Windows: a QEMU VM on macmini is acceptable to the owner. Caveats
+        found while probing: the box is arm64 with only ~18 GiB free, so a
+        Windows image must be ARM64 (or x86 emulated, painfully slow) and
+        disk will need freeing or adding first. UTM (qemu frontend) is the
+        least-bad path on arm64 macOS.
+      - Whichever runners get registered, the CI jobs must grow `tags:`
+        (`macos`, `windows`) or the untagged linux `dockge` runner will keep
+        claiming those jobs and the platforms stay untested.
+      - Register both against project 90149070 as protected-unprotected
+        runners with `run_untagged = false` so a stray job cannot land on
+        the wrong platform.
       Related, same family: the GitHub Actions Release run fails its
       macos-latest and windows-latest "Build release binaries" steps while
       ubuntu succeeds (linux assets upload fine). Until that is fixed the
