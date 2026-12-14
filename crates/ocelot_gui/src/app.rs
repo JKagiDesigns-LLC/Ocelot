@@ -1526,7 +1526,44 @@ impl OcelotApp {
                         .and_then(|n| n.to_str())
                         .unwrap_or("untitled");
                     let selected = i == self.panes[pane_index].tab_index;
-                    let response = ui.selectable_label(selected, name);
+                    // VS Code's tab: the active one is a lighter fill carrying an accent border
+                    // across its top, and the inactive ones are flat. Drawn by hand because
+                    // selectable_label gives a pill marker, not a tab.
+                    let text = name.to_owned();
+                    let galley = ui.painter().layout_no_wrap(
+                        text.clone(),
+                        egui::FontId::proportional(13.0),
+                        egui::Color32::PLACEHOLDER,
+                    );
+                    let size = egui::vec2(galley.size().x + 20.0, 30.0);
+                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    let visuals = ui.visuals();
+                    let bg = if selected {
+                        visuals.extreme_bg_color
+                    } else if response.hovered() {
+                        visuals.widgets.hovered.bg_fill
+                    } else {
+                        visuals.widgets.noninteractive.bg_fill
+                    };
+                    ui.painter().rect_filled(rect, 0.0, bg);
+                    if selected {
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 1.0)),
+                            0.0,
+                            visuals.selection.bg_fill,
+                        );
+                    }
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        text,
+                        egui::FontId::proportional(13.0),
+                        if selected {
+                            egui::Color32::WHITE
+                        } else {
+                            visuals.widgets.inactive.fg_stroke.color
+                        },
+                    );
                     if response.clicked() {
                         self.panes[pane_index].tab_index = i;
                         if pane_index == self.active_pane {
