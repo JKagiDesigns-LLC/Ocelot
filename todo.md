@@ -503,3 +503,22 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
         keymaps, themes) so the pitch does not overpromise;
       - keep the download cards and their URLs exactly as they are; they are
         verified working and the CI pipeline keys off their names.
+
+## Website visual overhaul (2026-12-14)
+
+- [x] Roadmap section removed — every milestone is Done and it read as dead
+      weight on a marketing page.
+- [x] Coloured cards: every feature card carries its accent stripe plus a topic
+      chip, with hover lift and glow.
+- [x] Chips everywhere: card topics, marketplace source badges, install badges.
+- [x] "See it in motion" carousel: four CSS-animated demo slides (typing
+      editor, command palette, dual-market extension search, terminal) with
+      autoplay, pause on hover/focus, dots, arrows and arrow keys.
+- [x] Reveal-on-scroll for sections and cards via IntersectionObserver.
+- [x] Marketplace page: gradient hero title, chip legend, and cards with a
+      category stripe, install badge in human units (47M, not 47000000) and a
+      title/publisher hierarchy that accents the important text.
+- [x] prefers-reduced-motion collapses every animation.
+- [ ] Swap the CSS-animated demo mocks for real screen recordings (short
+      looping videos or animated gifs) once a capture path exists; the carousel
+      slide slot already accepts a <video> in the same position.

@@ -429,3 +429,523 @@ tr:nth-child(even) td {
   display: flex;
   gap: 20px;
 }
+
+/* ---------------------------------------------------------------------------
+   Design system: chips, coloured cards, reveals, the demo carousel and the
+   marketplace hierarchy. Appended so the original theme variables stay put.
+--------------------------------------------------------------------------- */
+
+:root {
+  --card-1: #4ec9b0;
+  --card-2: #569cd6;
+  --card-3: #c586c0;
+  --card-4: #dcdcaa;
+  --card-5: #ce9178;
+  --card-6: #6a9955;
+  --card-7: #007acc;
+  --card-8: #f14c4c;
+  --vscode-blue: #0078d4;
+  --ocelot-teal: #4ec9b0;
+  --glow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* --- chips ------------------------------------------------------------------ */
+
+.chip {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+  vertical-align: middle;
+}
+
+.chip-accent {
+  color: var(--card-1);
+  background: rgba(78, 201, 176, 0.12);
+  border-color: rgba(78, 201, 176, 0.45);
+}
+
+.chip-vscode {
+  color: #9fd4ff;
+  background: rgba(0, 120, 212, 0.16);
+  border-color: rgba(0, 120, 212, 0.55);
+}
+
+.chip-ocelot {
+  color: #b8f5e9;
+  background: rgba(78, 201, 176, 0.16);
+  border-color: rgba(78, 201, 176, 0.55);
+}
+
+.chip-install {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+  text-transform: none;
+}
+
+/* --- coloured cards --------------------------------------------------------- */
+
+.card {
+  position: relative;
+  overflow: hidden;
+  border-top: 3px solid var(--card-accent, var(--accent));
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.card-grid .card:nth-child(8n + 1) {
+  --card-accent: var(--card-1);
+}
+.card-grid .card:nth-child(8n + 2) {
+  --card-accent: var(--card-2);
+}
+.card-grid .card:nth-child(8n + 3) {
+  --card-accent: var(--card-3);
+}
+.card-grid .card:nth-child(8n + 4) {
+  --card-accent: var(--card-4);
+}
+.card-grid .card:nth-child(8n + 5) {
+  --card-accent: var(--card-5);
+}
+.card-grid .card:nth-child(8n + 6) {
+  --card-accent: var(--card-6);
+}
+.card-grid .card:nth-child(8n + 7) {
+  --card-accent: var(--card-7);
+}
+.card-grid .card:nth-child(8n + 8) {
+  --card-accent: var(--card-8);
+}
+
+.card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--glow);
+}
+
+.card h3 {
+  font-size: 1.15rem;
+}
+
+.card .chip {
+  margin-bottom: 8px;
+}
+
+/* --- reveal on scroll ------------------------------------------------------- */
+
+.section,
+.card,
+.carousel {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 420ms ease,
+    transform 420ms ease;
+}
+
+.section.revealed,
+.card.revealed,
+.carousel.revealed {
+  opacity: 1;
+  transform: none;
+}
+
+.section-sub {
+  color: var(--text-dim);
+  margin-bottom: 18px;
+  font-size: 1.05rem;
+}
+
+/* --- hero entrance ---------------------------------------------------------- */
+
+.hero .hero-badge,
+.hero h1,
+.hero .tagline,
+.hero .cta-row,
+.hero .hero-highlights {
+  animation: fade-up 600ms ease backwards;
+}
+.hero h1 {
+  animation-delay: 90ms;
+}
+.hero .tagline {
+  animation-delay: 180ms;
+}
+.hero .cta-row {
+  animation-delay: 270ms;
+}
+.hero .hero-highlights {
+  animation-delay: 360ms;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* --- demo carousel ---------------------------------------------------------- */
+
+.carousel {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-alt);
+  padding: 22px;
+  outline: none;
+}
+
+.carousel:focus-visible {
+  border-color: var(--accent);
+}
+
+.carousel-track {
+  position: relative;
+  min-height: 300px;
+}
+
+.carousel-slide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 26px;
+  align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 420ms ease,
+    visibility 420ms;
+}
+
+.carousel-slide.active {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (max-width: 760px) {
+  .carousel-slide {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+  .carousel-track {
+    min-height: 460px;
+  }
+}
+
+.slide-copy h3 {
+  font-size: 1.35rem;
+  margin: 10px 0 8px;
+}
+
+.slide-copy p {
+  color: var(--text-dim);
+}
+
+.carousel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.carousel-btn {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  font-size: 18px;
+  line-height: 1;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.carousel-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.carousel-dots {
+  display: flex;
+  gap: 8px;
+}
+
+.carousel-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: none;
+  background: var(--border);
+  cursor: pointer;
+  padding: 0;
+}
+
+.carousel-dot.active {
+  background: var(--accent);
+}
+
+/* --- animated demo mocks ---------------------------------------------------- */
+
+.demo-window {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-family: var(--mono);
+  font-size: 13px;
+  min-height: 190px;
+  position: relative;
+}
+
+.demo-bar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.demo-bar span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.demo-bar span:nth-child(1) {
+  background: #f14c4c;
+}
+.demo-bar span:nth-child(2) {
+  background: #dcdcaa;
+}
+.demo-bar span:nth-child(3) {
+  background: #4ec9b0;
+}
+
+.demo-line,
+.demo-input {
+  height: 12px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #3c3c3c 0%, #4d4d52 100%);
+  width: var(--w, 30ch);
+  max-width: 100%;
+  margin-bottom: 10px;
+  position: relative;
+}
+
+.type {
+  clip-path: inset(0 100% 0 0);
+  animation: type-in 900ms steps(24, end) forwards;
+  animation-delay: var(--d, 0s);
+}
+
+.type::after {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: -2px;
+  width: 2px;
+  height: 16px;
+  background: var(--accent);
+  animation: caret 900ms step-end infinite;
+}
+
+@keyframes type-in {
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.pop {
+  opacity: 0;
+  transform: translateY(6px);
+  animation: pop-in 420ms ease forwards;
+  animation-delay: var(--d, 0s);
+}
+
+@keyframes pop-in {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.demo-row {
+  height: 22px;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  margin-bottom: 8px;
+  border-left: 3px solid var(--accent);
+}
+
+.demo-row:nth-child(3) {
+  border-left-color: var(--card-3);
+}
+.demo-row:nth-child(4) {
+  border-left-color: var(--card-6);
+}
+
+.demo-palette {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  background: var(--bg-alt);
+}
+
+.demo-input {
+  background: var(--bg-panel);
+  height: 18px;
+}
+
+.demo-extrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-panel);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.demo-extname {
+  flex: 1;
+  height: 10px;
+  border-radius: 3px;
+  background: #4d4d52;
+}
+
+.demo-term-out {
+  height: 10px;
+  border-radius: 3px;
+  background: #3c3c3c;
+  width: 40ch;
+  max-width: 100%;
+  margin-bottom: 8px;
+}
+
+.demo-badge {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+  background: var(--bg-alt);
+}
+
+/* --- marketplace hierarchy --------------------------------------------------- */
+
+.mp-card {
+  position: relative;
+  overflow: hidden;
+  border-left: 4px solid var(--mp-accent, var(--accent));
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.mp-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--glow);
+}
+
+.mp-title {
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 6px 0 2px;
+}
+
+.mp-publisher {
+  color: var(--text-dim);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.mp-desc {
+  color: var(--text);
+  font-size: 14px;
+  margin: 10px 0 12px;
+}
+
+.mp-installs {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #0b0b0b;
+  background: var(--mp-accent, var(--accent));
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.mp-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* --- motion preferences ------------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+  .section,
+  .card,
+  .carousel {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* --- marketplace hero -------------------------------------------------------- */
+
+.mp-hero-title {
+  font-size: clamp(2.2rem, 5vw, 3.4rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  background: linear-gradient(90deg, var(--text), var(--card-1));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  margin-bottom: 12px;
+}
+
+.mp-hero-sub {
+  color: var(--text-dim);
+  max-width: 62ch;
+  margin-bottom: 16px;
+}
+
+.mp-legend {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}

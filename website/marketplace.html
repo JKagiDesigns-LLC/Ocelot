@@ -50,20 +50,19 @@
     </header>
 
     <main>
-      <section class="section">
-        <h2>Extension Marketplace</h2>
-        <p>
-          Ocelot runs a sandboxed extension host with a
-          <code>vscode.*</code> API shim, so most VSCode extensions install
-          unchanged: the <code>.vsix</code> importer translates packages into
-          signed first-party <code>.ocx</code> archives with a manifest, semver,
-          and provenance metadata. Listings below mirror the Phase&nbsp;3
-          registry once it ships.
+      <section class="section marketplace-hero">
+        <h2 class="mp-hero-title">Extension Marketplace</h2>
+        <p class="mp-hero-sub">
+          Ocelot runs a sandboxed extension host with a <code>vscode.*</code>
+          API shim: most VS Code extensions install unchanged through the
+          <code>.vsix</code> importer, and first-party <code>.ocx</code>
+          packages run in the same sandbox. Search in the IDE queries both
+          markets at once — every listing below wears its source chip.
         </p>
-        <div class="callout">
-          <strong>Status:</strong> listings are populated from the extension
-          registry at milestone M3. The page structure below is final — browse,
-          publisher pages, version history, and install counts.
+        <div class="mp-legend">
+          <span class="chip chip-ocelot">Ocelot native</span>
+          <span class="chip chip-vscode">VS Code ecosystem</span>
+          <span class="chip chip-install">Install in-IDE</span>
         </div>
       </section>
 
