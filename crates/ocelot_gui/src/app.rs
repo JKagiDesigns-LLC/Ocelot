@@ -2427,10 +2427,70 @@ impl OcelotApp {
             let fg = theme.get("editor.foreground").unwrap_or_default();
             let mut visuals = ctx.style().visuals.clone();
             visuals.panel_fill = Self::to_egui_color(bg);
+            // The chrome is what makes an editor read as VS Code, not the syntax colours: a theme that
+            // sets only the panel fill leaves every button, tab, selection and hover egui's default grey
+            // and blue, so the window looks like a prototype however good the highlighting is.
+            Self::apply_vs_code_chrome(&mut visuals, theme);
             ctx.set_visuals(visuals);
             let text_color = Self::to_egui_color(fg);
             ctx.style_mut(|s| s.visuals.override_text_color = Some(text_color));
         }
+    }
+
+    /// Paint the widget chrome in the theme's own colours, falling back to VS Code Dark+ when the theme
+    /// does not name one. VS Code's step between the surfaces is deliberately small — the sidebar sits a
+    /// shade off the editor, the status bar is brand blue — and matching that is most of the resemblance.
+    fn apply_vs_code_chrome(visuals: &mut egui::Visuals, theme: &ocelot_core::theme::ThemeColors) {
+        let col = |key: &str, fallback: (u8, u8, u8)| {
+            theme
+                .get(key)
+                .map(Self::to_egui_color)
+                .unwrap_or_else(|| egui::Color32::from_rgb(fallback.0, fallback.1, fallback.2))
+        };
+
+        let editor = col("editor.background", (30, 30, 30));
+        let sidebar = col("sideBar.background", (37, 37, 38));
+        let accent = col("activityBar.activeBorder", (0, 122, 204));
+        let fg = col("editor.foreground", (212, 212, 212));
+        let dim = col("descriptionForeground", (140, 140, 140));
+        let hover = col("list.hoverBackground", (42, 45, 46));
+        let selection = col("list.activeSelectionBackground", (4, 57, 94));
+
+        visuals.window_fill = sidebar;
+        visuals.faint_bg_color = sidebar;
+        visuals.extreme_bg_color = editor;
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(60, 60, 60));
+        visuals.window_rounding = egui::Rounding::same(6.0);
+
+        let w = &mut visuals.widgets;
+        // Non-interactive rows: menu bar, tab strip gaps, status bar.
+        w.noninteractive.bg_fill = sidebar;
+        w.noninteractive.bg_stroke = egui::Stroke::NONE;
+        w.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, dim);
+        // The resting state of a button or viewlet icon.
+        w.inactive.bg_fill = sidebar;
+        w.inactive.weak_bg_fill = sidebar;
+        w.inactive.bg_stroke = egui::Stroke::NONE;
+        w.inactive.fg_stroke = egui::Stroke::new(1.0_f32, fg);
+        // Under the pointer: VS Code lightens the row rather than outlining it.
+        w.hovered.bg_fill = hover;
+        w.hovered.weak_bg_fill = hover;
+        w.hovered.bg_stroke = egui::Stroke::NONE;
+        w.hovered.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+        // A pressed button, and the active tab's own background.
+        w.active.bg_fill = selection;
+        w.active.weak_bg_fill = selection;
+        w.active.bg_stroke = egui::Stroke::NONE;
+        w.active.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+        w.open.bg_fill = hover;
+        w.open.weak_bg_fill = hover;
+
+        // The selection colour marks the active tab and the focused viewlet in VS Code, so reuse the
+        // theme's accent for it; `selection.bg_fill` is what paints a selected line in the editor.
+        visuals.selection.bg_fill = accent;
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
+        visuals.hyperlink_color = col("textLink.foreground", (55, 148, 255));
+        visuals.striped = true;
     }
 
     fn to_egui_color(c: Color) -> egui::Color32 {
@@ -4055,23 +4115,74 @@ impl OcelotApp {
     }
 
     fn render_activity_bar(&mut self, ui: &mut egui::Ui) {
+        // VS Code's activity bar is a narrow strip of large icons with a tooltip, and the active one
+        // carries an accent stripe down its left edge. The glyphs come from the bundled font, so this
+        // needs no icon font or binary asset; the order matches VS Code's (Extensions last).
         let buttons = [
-            ("Explorer", "workbench.view.explorer", SidebarView::Explorer),
-            ("Search", "workbench.view.search", SidebarView::Search),
-            ("SCM", "workbench.view.scm", SidebarView::Scm),
-            ("Debug", "workbench.view.debug", SidebarView::Debug),
             (
+                "\u{1F5C0}",
+                "Explorer",
+                "workbench.view.explorer",
+                SidebarView::Explorer,
+            ),
+            (
+                "\u{1F50D}",
+                "Search",
+                "workbench.view.search",
+                SidebarView::Search,
+            ),
+            (
+                "\u{2387}",
+                "Source Control",
+                "workbench.view.scm",
+                SidebarView::Scm,
+            ),
+            (
+                "\u{25B6}",
+                "Run and Debug",
+                "workbench.view.debug",
+                SidebarView::Debug,
+            ),
+            (
+                "\u{229E}",
                 "Extensions",
                 "workbench.view.extensions",
                 SidebarView::Extensions,
             ),
         ];
-        ui.vertical(|ui| {
-            for (label, cmd, view) in buttons {
+        let accent = ui.visuals().selection.bg_fill;
+        ui.vertical_centered(|ui| {
+            ui.add_space(4.0);
+            for (icon, tip, cmd, view) in buttons {
                 let active = self.sidebar_view == Some(view);
-                if ui.selectable_label(active, label).clicked() {
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 40.0),
+                    egui::Sense::click(),
+                );
+                if active {
+                    // The stripe, as VS Code draws it: full height, 2px, flush left.
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())),
+                        0.0,
+                        accent,
+                    );
+                }
+                let colour = if active || response.hovered() {
+                    egui::Color32::WHITE
+                } else {
+                    ui.visuals().widgets.inactive.fg_stroke.color
+                };
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    icon,
+                    egui::FontId::proportional(20.0),
+                    colour,
+                );
+                if response.clicked() {
                     self.apply_action(Action::Command(cmd.to_string()));
                 }
+                response.on_hover_text(tip);
             }
         });
     }
@@ -4292,6 +4403,65 @@ mod tests {
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
         assert_eq!(app.buffer.len_lines(), 3);
+    }
+
+    /// The theme must paint the widget states, not just the panel fill.
+    ///
+    /// Regression: `apply_theme` set only `panel_fill` and the text colour, so every button, tab,
+    /// selection and hover stayed egui's default grey-and-blue and the window never read as VS Code.
+    #[test]
+    fn applying_a_theme_styles_widgets_not_just_the_panel() {
+        let ctx = egui::Context::default();
+        let mut app = OcelotApp::new(&ctx);
+        app.settings.theme = "dark".to_string();
+        app.apply_theme(&ctx);
+
+        let v = ctx.style().visuals.clone();
+        // The theme's own colours must reach the widgets, not egui's grey fallbacks. The `dark`
+        // built-in is VS Code Dark+, so assert against the values it actually declares:
+        // editor.background #1E1E1E, sideBar.background #252526. egui's default dark visuals are
+        // from_gray(27) #1B1B1B and from_gray(10) #0A0A0A, which this distinguishes.
+        assert_eq!(
+            v.window_fill,
+            egui::Color32::from_rgb(0x25, 0x25, 0x26),
+            "the sidebar should use the theme's sideBar.background"
+        );
+        assert_eq!(
+            v.extreme_bg_color,
+            egui::Color32::from_rgb(0x1e, 0x1e, 0x1e),
+            "the editor should use the theme's editor.background"
+        );
+        assert!(
+            v.window_fill != v.extreme_bg_color,
+            "the sidebar and the editor must not be the same shade"
+        );
+        assert!(
+            !v.widgets.hovered.bg_fill.eq(&v.widgets.inactive.bg_fill),
+            "a hovered widget must be distinguishable from a resting one"
+        );
+        assert!(
+            !v.widgets.active.bg_fill.eq(&v.widgets.hovered.bg_fill),
+            "a pressed widget must be distinguishable from a hovered one"
+        );
+    }
+
+    /// A theme that is absent must leave the previous visuals alone rather than half-apply.
+    #[test]
+    fn an_unknown_theme_is_ignored() {
+        let ctx = egui::Context::default();
+        let mut app = OcelotApp::new(&ctx);
+        app.settings.theme = "dark".to_string();
+        app.apply_theme(&ctx);
+        let before = ctx.style().visuals.clone();
+
+        app.settings.theme = "no-such-theme".to_string();
+        app.apply_theme(&ctx);
+        let after = ctx.style().visuals.clone();
+        assert!(before
+            .widgets
+            .hovered
+            .bg_fill
+            .eq(&after.widgets.hovered.bg_fill));
     }
 
     /// Opening a second view must replace the first, never stack beside it.
