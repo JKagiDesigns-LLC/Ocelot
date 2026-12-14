@@ -4505,6 +4505,10 @@ impl OcelotApp {
             Ok(Ok(Some(release))) => {
                 self.update_status = format!("Update available: {}", release.version);
                 self.status = self.update_status.clone();
+                self.notify(format!(
+                    "Ocelot {} is available — click the update item in the status bar to install it.",
+                    release.version
+                ));
                 self.last_release = Some(release.clone());
                 self.update_available = Some(release);
                 self.update_check_pending = false;
@@ -4528,6 +4532,15 @@ impl OcelotApp {
                 self.update_receiver = None;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Check for a newer build on startup, the way VS Code does, unless the user has
+    /// opted out of update checks. The answer arrives through `poll_update_check` like
+    /// any manual check.
+    pub fn startup_update_check(&mut self) {
+        if self.settings.check_for_updates {
+            self.check_for_updates();
         }
     }
 

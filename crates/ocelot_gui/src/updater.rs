@@ -34,6 +34,9 @@ pub enum UpdateError {
     Network(String),
     /// The response body was not a usable release document.
     Parse(String),
+    /// The release archive holds the same build as the installed one; swapping would
+    /// change nothing while claiming to.
+    UpToDate,
 }
 
 impl std::fmt::Display for UpdateError {
@@ -42,6 +45,9 @@ impl std::fmt::Display for UpdateError {
             Self::NotConfigured => write!(f, "no update endpoint configured"),
             Self::Network(s) => write!(f, "update check failed: {s}"),
             Self::Parse(s) => write!(f, "invalid release document: {s}"),
+            Self::UpToDate => {
+                write!(f, "the release build is identical to the installed build")
+            }
         }
     }
 }
@@ -276,6 +282,12 @@ pub fn install_update(release: &ReleaseInfo) -> Result<InstalledUpdate, UpdateEr
     // Run the candidate before trusting it: a corrupt or foreign binary fails here
     // instead of after the swap.
     let commit = staged_build_commit(&staged)?;
+    // The release feed can lag the mirror: between a push and the Actions rebuild the
+    // archive still holds the previous build. Swapping that in would change nothing
+    // while reporting success, so refuse instead.
+    if commit == BUILD_COMMIT {
+        return Err(UpdateError::UpToDate);
+    }
     std::fs::copy(&exe, staging.join("ocelot.previous")).ok();
     swap_into_place(&staged, &exe)?;
     // The staging tree has served its purpose; leaving an extracted archive beside the

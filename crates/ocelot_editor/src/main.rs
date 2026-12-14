@@ -38,6 +38,7 @@ fn main() -> Result<(), eframe::Error> {
         return run_self_update();
     }
     let mut app = OcelotApp::default();
+    app.startup_update_check();
     for path in paths {
         if let Ok(path) = std::fs::canonicalize(&path) {
             app.open_path(path);
