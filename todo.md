@@ -385,3 +385,28 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
       and the install downgraded the app; and an installed update waited for a click.
       Build times are stamped now and an older archive is refused; with nothing unsaved
       the app execs the new binary two seconds after the install toast.
+
+## Task: fix the down GitLab runners so pipelines report true success
+
+- [ ] Bring the runner stack back to health and make CI honest again.
+      Observed 2026-12-14 via the API (token in /mnt/storage/code/.env):
+      project runners are 54469041 (ONLINE, self-hosted, tag `dockge`,
+      linux/amd64) and 54469062 (OFFLINE, same stack). There is no macOS or
+      Windows runner anywhere, so `test-macos` and `test-windows` in
+      .gitlab-ci.yml can never be served properly and sit in the queue behind
+      the one online runner; the pipeline never reaches an overall success.
+      Options, in order of preference:
+      1. revive the second dockge runner container (offline since at least
+         2026-12-12) and raise runner concurrency so the queue drains;
+      2. give test-macos/test-windows real targets (register mac/win runners,
+         or drop them since GitHub Actions already builds all four platforms);
+      3. until then, mark those two jobs `allow_failure` with a comment so a
+         green pipeline is not a lie.
+      Related, same family: the GitHub Actions Release run fails its
+      macos-latest and windows-latest "Build release binaries" steps while
+      ubuntu succeeds (linux assets upload fine). Until that is fixed the
+      Windows/macOS download artifacts go stale. Logs are not public;
+      reproduce by pushing to main and reading the run page while signed in.
+      Acceptance: a push to main finishes with every non-allow_failure job
+      green (or intentionally skipped), and the GHA Release run completes on
+      all four platforms.
