@@ -90,7 +90,14 @@ pub struct OcelotApp {
     show_extensions: bool,
     extension_query: String,
     extension_registry: Option<Registry>,
-    extension_search_results: Vec<ocelot_extension_host::SearchResult>,
+    /// Hits from the VS Code side of the combined search (Open VSX).
+    vscode_results: Vec<ocelot_extension_host::vsx::VsxResult>,
+    /// Our catalog's entries matching the last search, in catalog order.
+    ocelot_catalog: Vec<CatalogEntry>,
+    /// Receives the combined search result, off the UI thread.
+    marketplace_receiver: Option<std::sync::mpsc::Receiver<MarketplaceSearch>>,
+    /// Stable anonymous installer identity, for install telemetry.
+    install_id: String,
     extension_install_status: String,
     contributed_commands: Vec<ocelot_extension_host::ExtensionCommand>,
     contributed_themes: Vec<ocelot_extension_host::ExtensionTheme>,
@@ -260,6 +267,73 @@ enum NewEntry {
     Folder,
 }
 
+/// One combined marketplace search result: catalog hits, VS Code hits, and any
+/// error message from either side.
+type MarketplaceSearch = (
+    Vec<CatalogEntry>,
+    Vec<ocelot_extension_host::vsx::VsxResult>,
+    Option<String>,
+);
+
+/// One entry of Ocelot's catalog, the shape `ocelot-ide.com/extensions.json` serves.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct CatalogEntry {
+    /// The `namespace.name` id, the same shape every registry uses.
+    id: String,
+    /// Display name.
+    name: String,
+    /// Short description; may be empty.
+    #[serde(default)]
+    description: String,
+    /// Catalog category, shown beside the chip.
+    #[serde(default)]
+    category: String,
+    /// Lifetime installs the catalog claims.
+    #[serde(default)]
+    installs: u64,
+    /// Version the catalog lists.
+    #[serde(default)]
+    version: String,
+}
+
+/// Fetch Ocelot's catalog, the same JSON the website marketplace renders.
+fn fetch_catalog() -> Result<Vec<CatalogEntry>, String> {
+    let response = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get("https://ocelot-ide.com/extensions.json")
+        .send()
+        .map_err(|e| e.to_string())?;
+    let body = response.text().map_err(|e| e.to_string())?;
+    serde_json::from_str(&body).map_err(|e| e.to_string())
+}
+
+/// A stable anonymous installer identity: 32 hex characters from the system random
+/// source, generated once and persisted in settings. Not a secret and not a name —
+/// just enough entropy to count distinct installers per extension.
+fn generate_install_id() -> String {
+    let mut bytes = [0u8; 16];
+    let read_ok = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes))
+        .is_ok();
+    if !read_ok {
+        // No /dev/urandom: mix clock and pid instead. Weak, but this id only
+        // separates installers, it authenticates nothing.
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0)
+            ^ ((std::process::id() as u64) << 32);
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = ((seed >> ((i % 8) * 8)) as u8)
+                .wrapping_mul(31)
+                .wrapping_add(i as u8);
+        }
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The sidebar viewlets, of which at most one is visible at a time.
 ///
 /// VS Code keeps a single sidebar slot and swaps its contents when the activity bar is
@@ -405,9 +479,21 @@ impl OcelotApp {
         // Load persisted settings before building the telemetry worker: the worker's initial
         // on/off state comes from the user's saved choice, and starting it from the default
         // would report events for the first moments of a session the user had opted out of.
-        let settings = EditorSettings::user_file()
+        let mut settings = EditorSettings::user_file()
             .and_then(|path| EditorSettings::from_file(&path).ok())
             .unwrap_or_default();
+        // The installer identity is generated once and persisted, so install
+        // telemetry can count distinct installers across sessions.
+        let install_id = settings
+            .install_id
+            .clone()
+            .unwrap_or_else(generate_install_id);
+        if settings.install_id.is_none() {
+            settings.install_id = Some(install_id.clone());
+            if let Some(path) = EditorSettings::user_file() {
+                let _ = settings.save(&path);
+            }
+        }
         let telemetry_enabled = settings.telemetry_enabled;
         let mut app = Self {
             buffer: Buffer::new("// Ocelot\n// A fast, native code editor.\n"),
@@ -473,7 +559,10 @@ impl OcelotApp {
             show_extensions: false,
             extension_query: String::new(),
             extension_registry: None,
-            extension_search_results: Vec::new(),
+            vscode_results: Vec::new(),
+            ocelot_catalog: Vec::new(),
+            marketplace_receiver: None,
+            install_id: install_id.clone(),
             extension_install_status: String::new(),
             contributed_commands: Vec::new(),
             contributed_themes: Vec::new(),
@@ -1003,6 +1092,7 @@ impl OcelotApp {
         self.poll_debug_events();
         self.poll_update_check();
         self.poll_install();
+        self.poll_marketplace();
 
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
@@ -4056,20 +4146,60 @@ impl OcelotApp {
                     if !self.extension_install_status.is_empty() {
                         ui.label(&self.extension_install_status);
                     }
-                    if !self.extension_search_results.is_empty() {
+                    if !self.ocelot_catalog.is_empty() || !self.vscode_results.is_empty() {
                         ui.separator();
                         ui.heading("Search Results");
                         egui::ScrollArea::vertical()
-                            .max_height(200.0)
+                            .max_height(320.0)
                             .show(ui, |ui| {
-                                for result in &self.extension_search_results.clone() {
+                                // One list, both sources: Ocelot's catalog first, then
+                                // live VS Code hits, each row wearing its origin chip.
+                                let catalog = self.ocelot_catalog.clone();
+                                for entry in &catalog {
+                                    let mut pick = None;
                                     ui.horizontal(|ui| {
-                                        ui.label(format!("{} {}", result.name, result.version));
+                                        Self::origin_chip(
+                                            ui,
+                                            "Ocelot",
+                                            ui.visuals().selection.bg_fill,
+                                        );
+                                        ui.label(format!("{} {}", entry.name, entry.version));
                                         if ui.button("Install").clicked() {
-                                            self.install_extension(&result.id, &result.version);
+                                            pick = Some(entry.clone());
                                         }
                                     });
-                                    ui.label(&result.description);
+                                    ui.label(format!(
+                                        "{} · {} installs",
+                                        entry.category, entry.installs
+                                    ));
+                                    ui.label(&entry.description);
+                                    if let Some(entry) = pick {
+                                        self.install_from_catalog(&entry);
+                                    }
+                                }
+                                let hits = self.vscode_results.clone();
+                                for hit in &hits {
+                                    let mut pick = None;
+                                    ui.horizontal(|ui| {
+                                        Self::origin_chip(
+                                            ui,
+                                            "VS Code",
+                                            egui::Color32::from_rgb(0x00, 0x78, 0xD4),
+                                        );
+                                        ui.label(format!(
+                                            "{} {} · {} installs",
+                                            hit.label(),
+                                            hit.version,
+                                            hit.download_count
+                                        ));
+                                        if ui.button("Install").clicked() {
+                                            pick = Some(hit.clone());
+                                        }
+                                    });
+                                    ui.label(&hit.description);
+                                    if let Some(hit) = pick {
+                                        self.install_vsix(&hit);
+                                    }
                                 }
                             });
                     }
@@ -4234,19 +4364,160 @@ impl OcelotApp {
         Some(chords)
     }
 
+    /// Search both marketplaces at once: Ocelot's catalog and the VS Code
+    /// ecosystem (Open VSX). Both queries run off the UI thread; results arrive
+    /// together and render as one list with origin chips.
     fn search_marketplace(&mut self) {
-        if let Some(registry) = &self.extension_registry {
-            match registry.search(&self.extension_query) {
-                Ok(results) => {
-                    self.extension_search_results = results;
-                    self.extension_install_status =
-                        format!("Found {} extensions", self.extension_search_results.len());
+        let query = self.extension_query.trim().to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let needle = query.to_lowercase();
+            let mut error = None;
+            let catalog = match fetch_catalog() {
+                Ok(entries) => entries
+                    .into_iter()
+                    .filter(|e| {
+                        needle.is_empty()
+                            || e.name.to_lowercase().contains(&needle)
+                            || e.id.to_lowercase().contains(&needle)
+                    })
+                    .collect(),
+                Err(e) => {
+                    error = Some(format!("Ocelot catalog: {e}"));
+                    Vec::new()
                 }
-                Err(e) => self.extension_install_status = format!("Marketplace search failed: {e}"),
+            };
+            let vscode = match ocelot_extension_host::vsx::search(&query) {
+                Ok(hits) => hits,
+                Err(e) => {
+                    let msg = e.to_string();
+                    error = Some(match error {
+                        Some(prev) => format!("{prev}; {msg}"),
+                        None => msg,
+                    });
+                    Vec::new()
+                }
+            };
+            let _ = tx.send((catalog, vscode, error));
+        });
+        self.marketplace_receiver = Some(rx);
+        self.extension_install_status = "Searching both marketplaces…".to_string();
+    }
+
+    /// Drain the combined search result, if one has arrived.
+    fn poll_marketplace(&mut self) {
+        let Some(rx) = self.marketplace_receiver.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok((catalog, vscode, error)) => {
+                self.ocelot_catalog = catalog;
+                self.vscode_results = vscode;
+                self.extension_install_status = match error {
+                    None => format!(
+                        "{} Ocelot · {} VS Code results",
+                        self.ocelot_catalog.len(),
+                        self.vscode_results.len()
+                    ),
+                    Some(e) => format!("Search issues: {e}"),
+                };
+                self.marketplace_receiver = None;
             }
-        } else {
-            self.extension_install_status = "No marketplace registry configured".to_string();
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.marketplace_receiver = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
+    }
+
+    /// One rounded origin chip naming the marketplace a row came from.
+    fn origin_chip(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+        ui.add(
+            egui::Button::new(
+                egui::RichText::new(text)
+                    .size(10.0)
+                    .color(egui::Color32::WHITE),
+            )
+            .fill(color)
+            .rounding(egui::Rounding::same(3.0))
+            .stroke(egui::Stroke::NONE),
+        );
+    }
+
+    /// Install a catalog entry. The bytes come from Open VSX today (the catalog
+    /// lists VS Code extensions Ocelot has vetted); when a native .ocx registry
+    /// exists this is the one call that switches to it.
+    fn install_from_catalog(&mut self, entry: &CatalogEntry) {
+        let known = self
+            .vscode_results
+            .iter()
+            .find(|h| h.id() == entry.id)
+            .cloned();
+        let hit = match known {
+            Some(hit) => hit,
+            None => match ocelot_extension_host::vsx::search(&entry.name) {
+                Ok(hits) => match hits.into_iter().find(|h| h.id() == entry.id) {
+                    Some(hit) => hit,
+                    None => {
+                        self.extension_install_status = format!("{} is not on Open VSX", entry.id);
+                        return;
+                    }
+                },
+                Err(e) => {
+                    self.extension_install_status = format!("Open VSX lookup failed: {e}");
+                    return;
+                }
+            },
+        };
+        let id = entry.id.clone();
+        let version = hit.version.clone();
+        self.download_vsix("ocelot", &id, &version, &hit.download_url());
+    }
+
+    /// Install a VS Code hit straight from Open VSX.
+    fn install_vsix(&mut self, hit: &ocelot_extension_host::vsx::VsxResult) {
+        let id = hit.id();
+        let version = hit.version.clone();
+        let url = hit.download_url();
+        self.download_vsix("vscode", &id, &version, &url);
+    }
+
+    /// Download the `.vsix`, record the install for telemetry, and load it.
+    fn download_vsix(&mut self, source: &str, id: &str, version: &str, url: &str) {
+        let Some(ext_dir) = std::env::var_os("OCELOT_EXTENSIONS") else {
+            self.extension_install_status =
+                "Set OCELOT_EXTENSIONS env var for install directory".to_string();
+            return;
+        };
+        let dest = std::path::PathBuf::from(ext_dir).join(format!("{}-{}.vsix", id, version));
+        match ocelot_extension_host::vsx::download_to(url, &dest) {
+            Ok(()) => {
+                self.extension_install_status =
+                    format!("Installed {id}@{version} ({source} marketplace)");
+                self.record_extension_install(source, id, version);
+                self.load_local_extension(&dest);
+            }
+            Err(e) => self.extension_install_status = format!("Install failed: {e}"),
+        }
+    }
+
+    /// Report an install to the collector so jkd-ops can rank what users pull
+    /// from the VS Code side and which Ocelot listings take off. The installer
+    /// id is anonymous and stable, so installs per distinct installer are
+    /// countable without ever storing a name or address.
+    fn record_extension_install(&mut self, source: &str, id: &str, version: &str) {
+        self.telemetry.record(crate::telemetry::TelemetryEvent {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            event_type: "extension.install".to_string(),
+            payload: serde_json::json!({
+                "source": source,
+                "id": id,
+                "version": version,
+            }),
+            user_id: Some(self.install_id.clone()),
+            session_id: None,
+            platform: Some(std::env::consts::OS.to_string()),
+        });
     }
 
     fn refresh_blame_gutter(&mut self) {
@@ -4330,6 +4601,9 @@ impl OcelotApp {
         }
     }
 
+    /// Native `.ocx` install path. No caller until the first-party registry
+    /// serves packages; the marketplace view installs through `download_vsix`.
+    #[allow(dead_code)]
     fn install_extension(&mut self, id: &str, version: &str) {
         let Some(registry) = &self.extension_registry else {
             self.extension_install_status = "No marketplace registry configured".to_string();
@@ -5681,6 +5955,24 @@ mod tests {
             b.apply_edit(&edit);
         });
         assert!(app.has_unsaved_changes(), "an edited buffer is not clean");
+    }
+
+    #[test]
+    fn install_ids_are_32_hex_characters() {
+        let id = generate_install_id();
+        assert_eq!(id.len(), 32);
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    /// The catalog JSON the website serves must parse into entries the search
+    /// can filter and the chips can label.
+    #[test]
+    fn catalog_entries_parse_the_sites_json_shape() {
+        let body = r#"[{"id":"esbenp.prettier-vscode","name":"Prettier","description":"fmt","category":"Formatting","installs":47000000,"version":"11.0.0","homepageUrl":"https://x"}]"#;
+        let entries: Vec<CatalogEntry> = serde_json::from_str(body).expect("parse");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "esbenp.prettier-vscode");
+        assert_eq!(entries[0].installs, 47_000_000);
     }
 
     #[test]

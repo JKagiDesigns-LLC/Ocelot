@@ -16,6 +16,7 @@ pub mod marketplace;
 pub mod ocx;
 pub mod sandbox;
 pub mod vscode_api;
+pub mod vsx;
 
 pub use marketplace::{MarketplaceError, Registry, RegistryManifest, SearchResult};
 pub use ocx::{

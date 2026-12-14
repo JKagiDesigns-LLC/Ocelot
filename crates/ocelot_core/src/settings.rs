@@ -57,6 +57,11 @@ pub struct EditorSettings {
     pub tab_size: usize,
     pub theme: String,
     pub keymap: String,
+    /// Stable anonymous installer identity, generated on first run and persisted here.
+    /// Extension-install telemetry attaches it as `user_id` so jkd-ops can count
+    /// distinct installers per extension without ever storing a name or address.
+    #[serde(default)]
+    pub install_id: Option<String>,
     #[serde(default)]
     pub keybindings: Vec<KeyBindingOverride>,
     /// Active AI provider: "openai", "anthropic", or "ollama".
@@ -104,6 +109,7 @@ impl Default for EditorSettings {
             tab_size: 4,
             theme: "ocelot-night".to_string(),
             keymap: "vscode".to_string(),
+            install_id: None,
             keybindings: Vec::new(),
             ai_provider: "ollama".to_string(),
             ai_endpoint: "http://localhost:11434".to_string(),
@@ -203,6 +209,11 @@ impl EditorSettings {
                 other.keymap.clone()
             } else {
                 self.keymap
+            },
+            install_id: if other.install_id.is_some() {
+                other.install_id.clone()
+            } else {
+                self.install_id.clone()
             },
             keybindings: if other.keybindings.is_empty() {
                 self.keybindings

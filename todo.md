@@ -463,3 +463,23 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 - [ ] Verify: next pipeline's test-macos should run on macmini instead of
       pending; GHA Release ci+release runs should pass mac and windows build
       steps with the OpenSSL steps in place.
+
+## Marketplace: combined search, origin chips, in-IDE install, install telemetry
+
+- [x] One search box queries both sources at once: Ocelot's catalog
+      (ocelot-ide.com/extensions.json, the same list the site marketplace
+      renders) and the VS Code ecosystem via Open VSX. The Microsoft gallery
+      API's terms forbid third-party clients, which is why every VS Code fork
+      uses Open VSX; the endpoint is a constant so changing it would change
+      what the chips mean.
+- [x] Every result row wears an origin chip: "Ocelot" for catalog entries,
+      "VS Code" for Open VSX hits. Install works from either row: the .vsix
+      downloads into OCELOT_EXTENSIONS, is validated by the ocx importer and
+      loaded into the extension host.
+- [x] Every install reports an `extension.install` telemetry event through the
+      existing jkd-ops ingest, carrying source, id, version and a stable
+      anonymous installer id (generated once, persisted in settings) so jkd-ops
+      can count distinct installers per extension without storing any identity.
+- [x] The native `.ocx` registry path (`install_extension`) stays wired but
+      uncalled until the first-party registry serves packages; the catalog
+      install is the one call that switches over.

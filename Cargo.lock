@@ -2655,6 +2655,7 @@ dependencies = [
  "regex",
  "reqwest 0.13.5",
  "rfd",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
