@@ -136,6 +136,8 @@ pub struct OcelotApp {
     task_running: Option<String>,
     /// Receives task outcomes, off the UI thread.
     task_receiver: Option<std::sync::mpsc::Receiver<TaskOutcome>>,
+    /// Last result per test task label, shown in the Testing viewlet.
+    test_results: std::collections::HashMap<String, TestResult>,
     debug_config: String,
     debug_running: bool,
     debug_status: String,
@@ -272,6 +274,17 @@ struct TaskOutcome {
     label: String,
     ok: bool,
     lines: Vec<String>,
+    /// Which group the task came from, so test runs land in the Testing view.
+    group: ocelot_core::tasks::TaskGroup,
+    /// Wall-clock milliseconds of the run, shown beside each test result.
+    elapsed_ms: u128,
+}
+
+/// The last recorded result of one test task.
+#[derive(Clone, Debug)]
+struct TestResult {
+    ok: bool,
+    elapsed_ms: Option<u128>,
 }
 
 /// What the Explorer's "new" button is waiting for a name for.
@@ -375,6 +388,7 @@ enum SidebarView {
     Scm,
     Debug,
     Extensions,
+    Testing,
 }
 
 /// A simplified LSP completion item.
@@ -608,6 +622,7 @@ impl OcelotApp {
             tasks: None,
             task_running: None,
             task_receiver: None,
+            test_results: std::collections::HashMap::new(),
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
@@ -4527,6 +4542,16 @@ impl OcelotApp {
             self.notify(format!("No {:?} tasks in this workspace", group));
             return;
         }
+        self.run_tasks(picked);
+    }
+
+    /// Run one task on its own, the way the Testing view's per-row button does.
+    fn run_single_test(&mut self, task: ocelot_core::tasks::TaskSpec) {
+        self.run_tasks(vec![task]);
+    }
+
+    /// Spawn the worker for a picked task list and start reporting.
+    fn run_tasks(&mut self, picked: Vec<ocelot_core::tasks::TaskSpec>) {
         let cwd_root = self.workspace_root.clone();
         let first_label = picked[0].label.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -4550,16 +4575,21 @@ impl OcelotApp {
                 if let Some(dir) = cwd {
                     cmd.current_dir(dir);
                 }
+                let started = std::time::Instant::now();
                 let outcome = match cmd.output() {
                     Ok(output) => TaskOutcome {
                         label: task.label.clone(),
                         ok: output.status.success(),
                         lines: merge_stream_lines(&output.stdout, &output.stderr),
+                        group: task.group,
+                        elapsed_ms: started.elapsed().as_millis(),
                     },
                     Err(e) => TaskOutcome {
                         label: task.label.clone(),
                         ok: false,
                         lines: vec![format!("failed to start: {e}")],
+                        group: task.group,
+                        elapsed_ms: started.elapsed().as_millis(),
                     },
                 };
                 let _ = tx.send(outcome);
@@ -4608,6 +4638,15 @@ impl OcelotApp {
         self.show_panel = true;
         self.panel_tab = PanelTab::Output;
         self.task_running = Some(outcome.label.clone());
+        if outcome.group == ocelot_core::tasks::TaskGroup::Test {
+            self.test_results.insert(
+                outcome.label.clone(),
+                TestResult {
+                    ok: outcome.ok,
+                    elapsed_ms: Some(outcome.elapsed_ms),
+                },
+            );
+        }
         if outcome.ok {
             self.status = format!("Task {} succeeded", outcome.label);
             self.notify(format!("Task {} succeeded.", outcome.label));
@@ -5638,6 +5677,12 @@ impl OcelotApp {
                 SidebarView::Debug,
             ),
             (
+                icons::BUG,
+                "Testing",
+                "workbench.view.testing",
+                SidebarView::Testing,
+            ),
+            (
                 icons::BLOCKS,
                 "Extensions",
                 "workbench.view.extensions",
@@ -5724,6 +5769,80 @@ impl OcelotApp {
         });
     }
 
+    /// The Testing viewlet: every test-group task with its last result, the way
+    /// VS Code's test explorer lists suites with pass/fail icons and durations.
+    fn render_testing(&mut self, ui: &mut egui::Ui) {
+        let dim = ui.visuals().widgets.inactive.fg_stroke.color;
+        ui.vertical(|ui| {
+            let Some(tasks) = self.tasks.clone() else {
+                ui.label(
+                    egui::RichText::new(
+                        "No workspace tasks: add .ocelot/tasks.json or .vscode/tasks.json.",
+                    )
+                    .size(11.0)
+                    .color(dim),
+                );
+                return;
+            };
+            let tests: Vec<ocelot_core::tasks::TaskSpec> = tasks
+                .of_group(ocelot_core::tasks::TaskGroup::Test)
+                .into_iter()
+                .cloned()
+                .collect();
+            if tests.is_empty() {
+                ui.label(
+                    egui::RichText::new("No test tasks in this workspace.")
+                        .size(11.0)
+                        .color(dim),
+                );
+                return;
+            }
+            for task in &tests {
+                let result = self.test_results.get(&task.label).cloned();
+                let mut run = None;
+                ui.horizontal(|ui| {
+                    match &result {
+                        Some(r) if r.ok => ui.label(
+                            egui::RichText::new(icons::CHECK.to_string())
+                                .color(egui::Color32::from_rgb(0x6a, 0x99, 0x55)),
+                        ),
+                        Some(_) => ui.label(
+                            egui::RichText::new(icons::ALERT_TRIANGLE.to_string())
+                                .color(egui::Color32::from_rgb(0xf1, 0x4c, 0x4c)),
+                        ),
+                        None => ui.label(egui::RichText::new(icons::INFO.to_string()).color(dim)),
+                    };
+                    ui.label(egui::RichText::new(&task.label).size(12.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(r) = &result {
+                            if let Some(ms) = r.elapsed_ms {
+                                ui.label(
+                                    egui::RichText::new(format!("{ms} ms"))
+                                        .size(11.0)
+                                        .color(dim),
+                                );
+                            }
+                        }
+                        if ui
+                            .small_button(icons::PLAY.to_string())
+                            .on_hover_text("Run this test")
+                            .clicked()
+                        {
+                            run = Some(task.clone());
+                        }
+                    });
+                });
+                if let Some(task) = run {
+                    self.run_single_test(task);
+                }
+            }
+            ui.add_space(6.0);
+            if ui.button("Run All Tests").clicked() {
+                self.apply_action(Action::Command("tasks.run.test".to_string()));
+            }
+        });
+    }
+
     /// Draw the file tree viewlet.
     fn render_tree(&mut self, ui: &mut egui::Ui) {
         if self.workspace_root.is_none() {
@@ -5760,6 +5879,7 @@ impl OcelotApp {
             SidebarView::Scm => "Source Control",
             SidebarView::Debug => "Run and Debug",
             SidebarView::Extensions => "Extensions",
+            SidebarView::Testing => "Testing",
         };
         let mut close = false;
         egui::TopBottomPanel::top("sidebar_header").show_inside(ui, |ui| {
@@ -5841,6 +5961,15 @@ impl OcelotApp {
                                 ));
                             }
                         }
+                        SidebarView::Testing => {
+                            if ui
+                                .small_button(icons::PLAY.to_string())
+                                .on_hover_text("Run All Tests")
+                                .clicked()
+                            {
+                                self.apply_action(Action::Command("tasks.run.test".to_string()));
+                            }
+                        }
                         SidebarView::Extensions => {
                             if ui
                                 .small_button(icons::REFRESH.to_string())
@@ -5912,6 +6041,7 @@ impl OcelotApp {
             SidebarView::Search => self.render_global_search(ui),
             SidebarView::Scm => self.render_scm(ui),
             SidebarView::Debug => self.render_debug(ui),
+            SidebarView::Testing => self.render_testing(ui),
             SidebarView::Extensions => self.render_extensions(ui),
         }
     }
@@ -6301,6 +6431,7 @@ mod tests {
             SidebarView::Scm,
             SidebarView::Debug,
             SidebarView::Extensions,
+            SidebarView::Testing,
         ] {
             app.toggle_sidebar(view);
             app.close_sidebar();

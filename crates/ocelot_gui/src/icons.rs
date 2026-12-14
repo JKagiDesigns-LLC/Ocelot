@@ -101,6 +101,8 @@ pub const FOLD: char = '\u{e43c}';
 pub const PANEL_BOTTOM: char = '\u{e42c}';
 /// An open book: walkthroughs and learning material.
 pub const BOOK_OPEN: char = '\u{e05f}';
+/// The bug glyph: the Testing viewlet's icon, and failures.
+pub const BUG: char = '\u{e20c}';
 
 /// The icon used when a path's type has no dedicated glyph: [`FILE`].
 pub const fn default_file() -> char {
