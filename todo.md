@@ -522,3 +522,16 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 - [ ] Swap the CSS-animated demo mocks for real screen recordings (short
       looping videos or animated gifs) once a capture path exists; the carousel
       slide slot already accepts a <video> in the same position.
+
+## Session log: watchers, marketplace fixes, Testing viewlet (2026-12-14)
+
+- [x] Testing viewlet shipped beside Run and Debug: test-group tasks with
+      pass/fail glyphs, durations, per-row run and Run All Tests.
+- [x] Marketplace blank-page fix: reveal CSS gated behind a js class, site.js
+      loaded on every page; asset references cache-busted.
+- [x] ssh2 in-memory key auth gated to unix (the Windows release build was
+      dying in ocelot_core); release runs queue instead of cancelling.
+- [ ] The release feed lags GitLab pushes by the mirror queue: a READY ping at
+      515ef4b meant the artifact was six commits stale. The converging watcher
+      waits for head to move and the feed to match it before the update demo;
+      push this log with the next substantive change, not before.
