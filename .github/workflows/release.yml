@@ -11,6 +11,13 @@ on:
 permissions:
   contents: write
 
+# Rapid pushes used to cancel in-flight release runs mid-matrix, leaving the
+# mac/windows assets stale while ubuntu kept uploading. Queue instead of
+# cancelling: every pushed commit still gets a full four-platform run.
+concurrency:
+  group: ocelot-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build release binaries

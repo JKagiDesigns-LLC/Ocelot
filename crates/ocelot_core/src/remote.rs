@@ -136,8 +136,23 @@ impl RemoteSession {
         if let Ok(key_path) = std::env::var("SSH_PRIVATE_KEY") {
             let key = std::fs::read_to_string(key_path)
                 .map_err(|e| RemoteError::FetchFailed(format!("read key: {e}")))?;
+            // ssh2 exposes in-memory key auth on unix only; elsewhere the key
+            // goes through a temporary file, removed right after the handshake.
+            #[cfg(unix)]
             sess.userauth_pubkey_memory(&username, None, &key, None)
                 .map_err(|e| RemoteError::FetchFailed(format!("key auth: {e}")))?;
+            #[cfg(not(unix))]
+            {
+                let mut temp = std::env::temp_dir();
+                temp.push(format!("ocelot-ssh-key-{}.pem", std::process::id()));
+                std::fs::write(&temp, &key)
+                    .map_err(|e| RemoteError::FetchFailed(format!("stage key: {e}")))?;
+                let result = sess
+                    .userauth_pubkey_file(&username, None, &temp, None)
+                    .map_err(|e| RemoteError::FetchFailed(format!("key auth: {e}")));
+                let _ = std::fs::remove_file(&temp);
+                result?;
+            }
         } else if let Ok(pass) = std::env::var("SSH_PASSWORD") {
             sess.userauth_password(&username, &pass)
                 .map_err(|e| RemoteError::FetchFailed(format!("password auth: {e}")))?;
