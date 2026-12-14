@@ -63,15 +63,12 @@ security:
 # Shared-runner Windows job (best-effort). Requires shared runners to be enabled
 # in the GitLab project. If the runner tag is not available the job is allowed to
 # fail without blocking deploy.
-test-windows:
-  stage: test
-  tags:
-    - saas-windows-medium-amd64
-  before_script:
-    - rustup default stable
-  script:
-    - cargo test --all-targets
-  allow_failure: true
+# test-windows removed: no Windows runner exists for this project and the
+# unavailable saas-windows-medium-amd64 tag left the job pending forever,
+# which blocked every pipeline from completing. GitHub Actions builds and
+# tests the Windows target on every push (windows-latest), so coverage is
+# not lost; a self-hosted Windows runner, if ever wanted, should register
+# with a project tag and get its job back here.
 
 # macOS job, served by the self-hosted `macos` runner on macmini. It used to
 # pin `saas-macos-medium-m1`, which this namespace cannot use, so it sat

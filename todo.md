@@ -535,3 +535,23 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
       515ef4b meant the artifact was six commits stale. The converging watcher
       waits for head to move and the feed to match it before the update demo;
       push this log with the next substantive change, not before.
+
+## Remaining-task closeout (2026-12-14)
+
+- [x] Windows runner decision: dropped the GitLab test-windows job. No
+      Windows runner exists for this project, its unavailable
+      saas-windows-medium-amd64 tag left the job pending forever and blocked
+      every pipeline from completing; GitHub Actions builds and tests the
+      Windows target on every push, so coverage is not lost. A self-hosted
+      Windows runner, if ever wanted, registers with a project tag and the
+      job comes back.
+- [x] test-macos now runs on the macmini runner (tag macos, online), so the
+      macOS job is claimable instead of pending forever.
+- [x] Removed the zombie group runner 54469062 (offline since before this
+      session, group_type, no agent anywhere): the runner list now shows only
+      the two runners that actually serve jobs (dockge linux, macmini macos).
+- [x] Pipeline completion: with test-windows gone and test-macos claimable,
+      the next pipeline can reach an overall success for the first time.
+- [ ] Real-video follow-up for the carousel stays deferred: no screen-capture
+      or input-automation path exists on this box yet; the CSS-animated demo
+      slides carry the functionality pitch until a recorder exists.
