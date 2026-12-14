@@ -362,3 +362,21 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 - [x] End-to-end proof: installed a build stamped with the previous commit, waited for
       the release pipeline to produce a synced build, ran `ocelot --self-update`, and
       confirmed the installed binary's commit changed to the release's.
+
+## Ocelot: testing feedback round — width, palette, keybindings, update ask
+
+- [x] Activity bar was egui's SidePanel default (~100px) with the icon buttons
+      inheriting it; now the 48px VS Code width, verified in screenshots.
+- [x] Default theme was literal VS Code Dark+; new built-in ocelot-night keeps
+      Dark+'s syntax on much darker surfaces and carries every chrome key the
+      workbench reads. Chrome fallbacks darkened with it.
+- [x] Keybindings were dead keys: Shell::update never dispatched key events to the
+      keymap engine and the egui translation dropped every character key, so
+      Ctrl+S/Ctrl+P and the whole VIM keymap never fired. Events dispatch first,
+      characters map to chords, VIM motions/delete/undo/redo/command-line are
+      implemented, and a fired command is no longer also typed into the buffer.
+- [x] The app now checks for updates on startup (unless opted out) and raises a
+      toast; the installer refuses a release build identical to the installed one.
+- [x] build.rs watched nothing, so incremental builds kept a stale commit stamp;
+      .git is watched now.
+- [x] Installed the e2dd813 build for real so the next push is an update to apply.
