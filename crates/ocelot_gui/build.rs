@@ -24,6 +24,14 @@ fn main() {
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=OCLOT_BUILD_COMMIT={commit}");
     println!("cargo:rerun-if-env-changed=OCLOT_BUILD_COMMIT");
+    // Wall-clock seconds of this build. Commit ids have no order, so the updater
+    // compares build times to tell a newer release from an older one that is still
+    // sitting in the feed.
+    let built = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    println!("cargo:rustc-env=OCLOT_BUILD_TIME={built}");
     // Emitting any rerun trigger switches cargo out of its default re-run-every-build
     // behavior, so the repository has to be watched explicitly: without this an
     // incremental build keeps the commit stamped by the first build of the tree, and

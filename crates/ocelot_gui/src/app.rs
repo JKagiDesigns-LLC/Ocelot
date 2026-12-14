@@ -121,6 +121,8 @@ pub struct OcelotApp {
     /// Set when a key fired a command or arrived outside insert mode: the frame's text
     /// events are dropped so the command never also types itself into the buffer.
     drop_text_events: bool,
+    /// When a scheduled automatic restart fires (install with nothing unsaved).
+    restart_after: Option<std::time::Instant>,
     debug_config: String,
     debug_running: bool,
     debug_status: String,
@@ -485,6 +487,7 @@ impl OcelotApp {
             install_receiver: None,
             update_installed: None,
             drop_text_events: false,
+            restart_after: None,
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
@@ -960,6 +963,14 @@ impl OcelotApp {
             self.drop_text_events = false;
             ui.ctx()
                 .input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+        }
+        // The grace period after an install with nothing unsaved: hand the process
+        // over to the new binary once the toast has had a moment to be read.
+        if let Some(at) = self.restart_after {
+            if std::time::Instant::now() >= at {
+                self.restart_after = None;
+                self.restart_into_update();
+            }
         }
         // Escape dismisses the sidebar when nothing more urgent has focus, matching the
         // close button in the viewlet header.
@@ -4576,15 +4587,27 @@ impl OcelotApp {
         };
         match rx.try_recv() {
             Ok(Ok(update)) => {
-                self.status = format!("Update installed ({}) — restart to apply", update.commit);
-                self.notify(format!(
-                    "Ocelot {} installed. Restart to apply.",
-                    update.commit
-                ));
-                self.update_installed = Some(update.commit);
+                self.status = format!("Update installed ({})", update.commit);
                 self.update_available = None;
                 self.last_release = None;
                 self.install_receiver = None;
+                if self.has_unsaved_changes() {
+                    // Losing unsaved work is not the updater's call to make.
+                    self.notify(format!(
+                        "Ocelot {} installed. Restart to apply.",
+                        update.commit
+                    ));
+                    self.update_installed = Some(update.commit);
+                } else {
+                    // Nothing to lose: hand the process over once the toast has had a
+                    // moment to be read, the way VS Code restarts after an update.
+                    self.notify(format!(
+                        "Ocelot {} installed. Restarting to apply.",
+                        update.commit
+                    ));
+                    self.restart_after =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                }
             }
             Ok(Err(e)) => {
                 self.status = format!("Update install failed: {e}");
@@ -4633,20 +4656,43 @@ impl OcelotApp {
         }
     }
 
-    /// Hand the process over to the binary just installed: spawn the new executable
-    /// with the same arguments and leave the old window behind.
+    /// Hand the process over to the binary just installed: on unix this `exec`s, so
+    /// the window closes as the new one opens with no moment where both (or neither)
+    /// exist; elsewhere spawn-and-exit.
     fn restart_into_update(&mut self) {
         let Ok(exe) = std::env::current_exe() else {
             self.status = "Cannot restart: executable path unknown".to_string();
             return;
         };
-        match std::process::Command::new(exe)
-            .args(std::env::args().skip(1))
-            .spawn()
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(std::env::args().skip(1));
+        #[cfg(unix)]
         {
-            Ok(_) => std::process::exit(0),
-            Err(e) => self.status = format!("Restart failed: {e}"),
+            use std::os::unix::process::CommandExt;
+            // exec only returns when it failed: on success the process is replaced.
+            let err = cmd.exec();
+            self.status = format!("Restart failed: {err}");
         }
+        #[cfg(not(unix))]
+        {
+            match cmd.spawn() {
+                Ok(_) => std::process::exit(0),
+                Err(e) => self.status = format!("Restart failed: {e}"),
+            }
+        }
+    }
+
+    /// True when any open buffer differs from what is on disk, or an untitled buffer
+    /// has content: restarting now would lose work.
+    fn has_unsaved_changes(&self) -> bool {
+        if self.file_path.is_none() && !self.buffer.text().is_empty() {
+            return true;
+        }
+        self.open_files.iter().any(|(path, buffer)| {
+            std::fs::read_to_string(path)
+                .map(|disk| disk != buffer.text())
+                .unwrap_or(true)
+        })
     }
 
     fn render_debug(&mut self, ui: &mut egui::Ui) {
@@ -5612,6 +5658,29 @@ mod tests {
             !app.drop_text_events,
             "insert-mode typing must not be silenced"
         );
+    }
+
+    /// An automatic restart must never throw work away: a buffer that differs from
+    /// disk (or an untitled buffer with content) blocks it.
+    #[test]
+    fn unsaved_changes_block_an_automatic_restart() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, "one\ntwo\n").expect("write");
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.load_file(&file);
+        assert!(!app.has_unsaved_changes(), "a freshly opened file is clean");
+        app.with_active_buffer_mut(|b| {
+            let edit = TextEdit {
+                range: Range {
+                    start: b.position_of_offset(0),
+                    end: b.position_of_offset(0),
+                },
+                new_text: "x".to_string(),
+            };
+            b.apply_edit(&edit);
+        });
+        assert!(app.has_unsaved_changes(), "an edited buffer is not clean");
     }
 
     #[test]

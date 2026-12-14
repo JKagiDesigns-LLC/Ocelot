@@ -20,6 +20,7 @@ fn main() -> Result<(), eframe::Error> {
             "--build-info" => {
                 println!("ocelot {}", env!("CARGO_PKG_VERSION"));
                 println!("commit {}", ocelot_gui::updater::BUILD_COMMIT);
+                println!("built {}", ocelot_gui::updater::build_time());
                 if let Ok(exe) = std::env::current_exe() {
                     println!("exe {}", exe.display());
                 }

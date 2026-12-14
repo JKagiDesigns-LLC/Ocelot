@@ -14,6 +14,15 @@ use std::time::Duration;
 /// The commit this binary was built from, stamped by `build.rs`.
 pub const BUILD_COMMIT: &str = env!("OCLOT_BUILD_COMMIT");
 
+/// Wall-clock seconds this binary was built at, stamped by `build.rs`. Zero when the
+/// stamp is missing (older builds), which disables the age comparison.
+pub fn build_time() -> u64 {
+    option_env!("OCLOT_BUILD_TIME")
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or(0)
+}
+
 /// A published release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleaseInfo {
@@ -37,6 +46,9 @@ pub enum UpdateError {
     /// The release archive holds the same build as the installed one; swapping would
     /// change nothing while claiming to.
     UpToDate,
+    /// The release archive holds an OLDER build than the installed one — the feed can
+    /// lag the mirror — and swapping it in would be a downgrade.
+    Stale(String),
 }
 
 impl std::fmt::Display for UpdateError {
@@ -48,6 +60,10 @@ impl std::fmt::Display for UpdateError {
             Self::UpToDate => {
                 write!(f, "the release build is identical to the installed build")
             }
+            Self::Stale(s) => write!(
+                f,
+                "the release build is older than the installed build: {s}"
+            ),
         }
     }
 }
@@ -281,12 +297,21 @@ pub fn install_update(release: &ReleaseInfo) -> Result<InstalledUpdate, UpdateEr
         .ok_or_else(|| UpdateError::Parse("archive contains no ocelot binary".to_string()))?;
     // Run the candidate before trusting it: a corrupt or foreign binary fails here
     // instead of after the swap.
-    let commit = staged_build_commit(&staged)?;
+    let (commit, staged_time) = staged_build_info(&staged)?;
     // The release feed can lag the mirror: between a push and the Actions rebuild the
     // archive still holds the previous build. Swapping that in would change nothing
     // while reporting success, so refuse instead.
     if commit == BUILD_COMMIT {
         return Err(UpdateError::UpToDate);
+    }
+    // Commit ids have no order, but build times do: an archive older than the running
+    // build is a downgrade, and the downgrade is exactly what a lagging feed serves.
+    if is_stale(staged_time.unwrap_or(0), build_time()) {
+        return Err(UpdateError::Stale(format!(
+            "release built {}, installed built {}",
+            staged_time.unwrap_or(0),
+            build_time()
+        )));
     }
     std::fs::copy(&exe, staging.join("ocelot.previous")).ok();
     swap_into_place(&staged, &exe)?;
@@ -384,7 +409,7 @@ pub fn find_binary_in(root: &Path) -> Option<PathBuf> {
 }
 
 /// Run the candidate with `--build-info` and read the commit it reports.
-fn staged_build_commit(staged: &Path) -> Result<String, UpdateError> {
+fn staged_build_info(staged: &Path) -> Result<(String, Option<u64>), UpdateError> {
     let output = std::process::Command::new(staged)
         .arg("--build-info")
         .output()
@@ -394,16 +419,30 @@ fn staged_build_commit(staged: &Path) -> Result<String, UpdateError> {
             "staged binary rejected --build-info".to_string(),
         ));
     }
-    parse_build_info(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| UpdateError::Parse("staged binary reported no commit".to_string()))
+    let text = String::from_utf8_lossy(&output.stdout).to_string();
+    let commit = parse_build_info(&text)
+        .ok_or_else(|| UpdateError::Parse("staged binary reported no commit".to_string()))?;
+    let time = parse_build_line(&text, "built ").and_then(|s| s.parse().ok());
+    Ok((commit, time))
 }
 
 /// Pull the commit out of a `--build-info` report.
 pub fn parse_build_info(text: &str) -> Option<String> {
+    parse_build_line(text, "commit ")
+}
+
+/// Pull a `key value` line out of a `--build-info` report.
+fn parse_build_line(text: &str, prefix: &str) -> Option<String> {
     text.lines().find_map(|line| {
-        line.strip_prefix("commit ")
+        line.strip_prefix(prefix)
             .map(|rest| rest.trim().to_string())
     })
+}
+
+/// A release older than the running build is a downgrade. A zero on either side means
+/// the stamp is missing and nothing can be ordered, so nothing is refused.
+pub fn is_stale(staged: u64, current: u64) -> bool {
+    staged != 0 && current != 0 && staged < current
 }
 
 /// Replace the running executable with `staged`, atomically where the platform allows.
@@ -591,6 +630,18 @@ mod tests {
         let text = "ocelot 0.1.0\ncommit 43e575cabcdef\nexe /home/josh/.local/bin/ocelot\n";
         assert_eq!(parse_build_info(text).as_deref(), Some("43e575cabcdef"));
         assert_eq!(parse_build_info("ocelot 0.1.0"), None);
+    }
+
+    /// A lagging feed serves an older archive; swapping it in would downgrade the
+    /// installed build, so the age comparison has to refuse it.
+    #[test]
+    fn an_older_release_is_stale() {
+        assert!(is_stale(100, 200));
+        assert!(!is_stale(200, 100));
+        assert!(!is_stale(100, 100));
+        // A missing stamp on either side cannot order anything.
+        assert!(!is_stale(0, 200));
+        assert!(!is_stale(100, 0));
     }
 
     /// A source-tarball build has no commit to compare against and must never claim an
