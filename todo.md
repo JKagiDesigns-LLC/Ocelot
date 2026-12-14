@@ -483,3 +483,23 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 - [x] The native `.ocx` registry path (`install_extension`) stays wired but
       uncalled until the first-party registry serves packages; the catalog
       install is the one call that switches over.
+
+## Task: reposition the website around "free, fast VS Code alternative"
+
+- [ ] Update ocelot-ide.com to market Ocelot as the free, fast alternative to
+      VS Code, and to say plainly how extension support works:
+      - hero + tagline: native Rust editor, no Electron runtime, sub-10 ms
+        keystrokes — the performance pitch, against VS Code's Electron stack;
+      - a "Runs your VS Code extensions" section: one search box queries the
+        Ocelot marketplace and the VS Code ecosystem (Open VSX) at once,
+        results wear origin chips, Install works right in the IDE; explain
+        why Open VSX and not the Microsoft gallery (its terms forbid third-
+        party clients), and that .vsix packages install through the sandboxed
+        importer;
+      - a native extensions section: first-party `.ocx` packages, the
+        marketplace page, and how the conversion pipeline (install telemetry)
+        decides what to build native next — phrased for users, not ops;
+      - honesty box: what is and is not VS Code-compatible today (extensions,
+        keymaps, themes) so the pitch does not overpromise;
+      - keep the download cards and their URLs exactly as they are; they are
+        verified working and the CI pipeline keys off their names.
