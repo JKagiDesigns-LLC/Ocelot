@@ -25,6 +25,11 @@ pub struct OcelotApp {
     macro_register: char,
     macro_playback: Vec<ocelot_core::KeyChord>,
     show_remote_dialog: bool,
+    /// The active sidebar viewlet, or `None` when the sidebar is closed.
+    ///
+    /// This is the single source of truth for which view the sidebar shows; the individual
+    /// `show_*` flags are derived from it and must not be set directly by view commands.
+    sidebar_view: Option<SidebarView>,
     remote_url_input: String,
     remote_session: Option<ocelot_core::remote::RemoteSession>,
     remote_entries: Vec<ocelot_core::remote::RemoteEntry>,
@@ -184,6 +189,21 @@ struct EditorView {
     tab_index: usize,
 }
 
+/// The sidebar viewlets, of which at most one is visible at a time.
+///
+/// VS Code keeps a single sidebar slot and swaps its contents when the activity bar is
+/// clicked. Modelling that with one `Option` rather than a flag per view is what makes the
+/// panels mutually exclusive: it is impossible to have both Search and Extensions on screen,
+/// and closing is just `None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SidebarView {
+    Explorer,
+    Search,
+    Scm,
+    Debug,
+    Extensions,
+}
+
 /// A simplified LSP completion item.
 #[derive(Clone, Debug, Default)]
 struct CompletionItem {
@@ -324,6 +344,7 @@ impl OcelotApp {
             settings,
             keymap: Keymap::new(),
             input_mode: InputMode::Insert,
+            sidebar_view: Some(SidebarView::Explorer),
             macro_recorder: ocelot_core::macros::MacroRecorder::new(),
             macro_register: 'a',
             macro_playback: Vec::new(),
@@ -810,6 +831,16 @@ impl OcelotApp {
 
     /// Render the full application UI inside an egui context.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        // Escape dismisses the sidebar when nothing more urgent has focus, matching the
+        // close button in the viewlet header.
+        if self.sidebar_view.is_some()
+            && !self.show_command_palette
+            && !self.show_file_finder
+            && !self.show_find_replace
+            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.close_sidebar();
+        }
         let _ = self.ai_router.is_empty();
         let _ = self.ai_chat_input.len();
         let _ = self.ai_chat_history.len();
@@ -982,15 +1013,18 @@ impl OcelotApp {
                     if ui.button("New").clicked() {
                         self.buffer = Buffer::new("");
                         self.status = "New file".to_string();
+                                            ui.close_menu();
                     }
                       if ui.button("Open").clicked() {
                           if let Some(path) = rfd::FileDialog::new().pick_file() {
                               self.load_file(&path);
                           }
+                                                ui.close_menu();
                       }
                         if ui.button("Open Remote").clicked() {
                             self.show_remote_dialog = true;
                             self.remote_url_input.clear();
+                                                    ui.close_menu();
                         }
                         if ui.button("Open Folder").clicked() {
                             self.tree_panel.open_folder();
@@ -998,6 +1032,7 @@ impl OcelotApp {
                                 self.workspace_root = Some(root);
                               self.status = "Workspace opened".to_string();
                           }
+                                                ui.close_menu();
                       }
                       if ui.button("Save").clicked() {
                           if let Some(path) = &self.file_path {
@@ -1014,6 +1049,7 @@ impl OcelotApp {
                                   self.status = "Saved".to_string();
                               }
                           }
+                                                ui.close_menu();
                       }
                     if ui.button("Save settings").clicked() {
                         if let Some(path) = EditorSettings::user_file() {
@@ -1024,11 +1060,13 @@ impl OcelotApp {
                                 Err(e) => self.status = format!("Failed to save settings: {e}"),
                             }
                         }
+                                            ui.close_menu();
                     }
                 });
                 ui.menu_button("AI", |ui| {
                     if ui.button("Ask AI: explain selection").clicked() {
                         self.status = "AI explain requested (Phase 4)".to_string();
+                                            ui.close_menu();
                     }
                       if ui.button("AI ghost completion").clicked() {
                           let text = self.buffer.text();
@@ -1039,6 +1077,7 @@ impl OcelotApp {
                           let _ = self.ai_worker.request(request, AiProviderKind::Ollama);
                           self.status = "AI completion requested".to_string();
                           self.ai_pending = true;
+                                                ui.close_menu();
                       }
                 });
                 ui.menu_button("View", |ui| {
@@ -1046,12 +1085,14 @@ impl OcelotApp {
                         .selectable_label(self.show_scm, "Source Control")
                         .clicked()
                     {
-                        self.show_scm = !self.show_scm;
-                        if self.show_scm {
+                        let opening = self.sidebar_view != Some(SidebarView::Scm);
+                        self.toggle_sidebar(SidebarView::Scm);
+                        if opening {
                             if let Some(root) = self.workspace_root.as_ref() {
                                 self.scm_panel = Some(ScmPanel::new(&root.display().to_string()));
                             }
                         }
+                        ui.close_menu();
                     }
                 });
                 ui.menu_button("Preferences", |ui| {
@@ -1071,19 +1112,23 @@ impl OcelotApp {
                         {
                             self.settings.theme = id.clone();
                             self.apply_theme(ui.ctx());
+                            ui.close_menu();
                         }
                     }
                     ui.separator();
                     if ui.button("Extensions (Phase 3 Wired)").clicked() {
                         self.status = "Extension host initialized".to_string();
+                                            ui.close_menu();
                     }
                     if ui.button("Keymap: vscode").clicked() {
                         self.settings.keymap = "vscode".to_string();
                         self.apply_keymap();
+                                            ui.close_menu();
                     }
                     if ui.button("Keymap: vim").clicked() {
                         self.settings.keymap = "vim".to_string();
                         self.apply_keymap();
+                                            ui.close_menu();
                     }
                 });
             });
@@ -1125,21 +1170,12 @@ impl OcelotApp {
             });
         }
 
-        if self.workspace_root.is_some() {
-            egui::SidePanel::left("project_tree").show_inside(ui, |ui| {
-                if let Some(path) = self.tree_panel.show_inside(ui) {
-                    self.load_file(&path);
-                }
-            });
-        }
-
-        if self.show_scm {
-            egui::SidePanel::left("scm_panel")
+        if self.sidebar_view.is_some() {
+            egui::SidePanel::left("sidebar")
+                .resizable(true)
                 .default_width(280.0)
                 .show_inside(ui, |ui| {
-                    if let Some(scm) = self.scm_panel.as_mut() {
-                        scm.ui(ui);
-                    }
+                    self.render_sidebar(ui);
                 });
         }
 
@@ -1193,10 +1229,8 @@ impl OcelotApp {
             self.render_find_replace_bar(ui);
         }
 
-        if self.show_global_search {
-            egui::SidePanel::right("global_search").show_inside(ui, |ui| {
-                self.render_global_search(ui);
-            });
+        if self.show_global_search || self.show_extensions || self.show_debug {
+            // These views live in the sidebar slot; see `render_sidebar`. Nothing to draw here.
         }
 
         if self.show_remote_dialog {
@@ -1214,14 +1248,6 @@ impl OcelotApp {
 
         if self.show_settings {
             self.render_settings(ui);
-        }
-
-        if self.show_extensions {
-            self.render_extensions(ui);
-        }
-
-        if self.show_debug {
-            self.render_debug(ui);
         }
 
         if self.show_command_palette {
@@ -1927,21 +1953,22 @@ impl OcelotApp {
                     }
                     "workbench.action.quit" => {}
                     "workbench.view.explorer" => {
-                        // Explorer is always shown as the left side panel.
+                        self.toggle_sidebar(SidebarView::Explorer);
                     }
                     "workbench.view.search" => {
-                        self.show_global_search = !self.show_global_search;
+                        self.toggle_sidebar(SidebarView::Search);
                     }
                     "workbench.view.scm" => {
-                        self.show_scm = !self.show_scm;
-                        if self.show_scm {
+                        let opening = self.sidebar_view != Some(SidebarView::Scm);
+                        self.toggle_sidebar(SidebarView::Scm);
+                        if opening {
                             if let Some(root) = self.workspace_root.as_ref() {
                                 self.scm_panel = Some(ScmPanel::new(&root.display().to_string()));
                             }
                         }
                     }
                     "workbench.view.debug" => {
-                        self.show_debug = !self.show_debug;
+                        self.toggle_sidebar(SidebarView::Debug);
                     }
                     "ocelot.action.toggleScm" => {
                         self.show_scm = !self.show_scm;
@@ -1977,10 +2004,11 @@ impl OcelotApp {
                         self.show_settings = true;
                     }
                     "workbench.view.extensions" => {
-                        self.show_extensions = true;
+                        self.toggle_sidebar(SidebarView::Extensions);
                     }
                     "workbench.action.installExtensions" => {
-                        self.show_extensions = true;
+                        self.sidebar_view = Some(SidebarView::Extensions);
+                        self.sync_sidebar_flags();
                         self.search_marketplace();
                     }
                     "editor.action.triggerSuggest" => {
@@ -2062,6 +2090,36 @@ impl OcelotApp {
                 }
             }
         }
+    }
+
+    /// Show `view` in the sidebar, or hide the sidebar when it is already showing.
+    ///
+    /// Mirrors VS Code, where clicking the active activity-bar icon collapses the sidebar and
+    /// clicking a different one swaps its contents in place.
+    fn toggle_sidebar(&mut self, view: SidebarView) {
+        self.sidebar_view = if self.sidebar_view == Some(view) {
+            None
+        } else {
+            Some(view)
+        };
+        self.sync_sidebar_flags();
+    }
+
+    /// Close whatever the sidebar is showing, if anything.
+    fn close_sidebar(&mut self) {
+        self.sidebar_view = None;
+        self.sync_sidebar_flags();
+    }
+
+    /// Mirror `sidebar_view` onto the legacy `show_*` flags the renderers still read.
+    ///
+    /// The individual flags are derived state: setting them here keeps every view consistent
+    /// with the single active viewlet, so no two views can be visible at once.
+    fn sync_sidebar_flags(&mut self) {
+        self.show_global_search = self.sidebar_view == Some(SidebarView::Search);
+        self.show_scm = self.sidebar_view == Some(SidebarView::Scm);
+        self.show_debug = self.sidebar_view == Some(SidebarView::Debug);
+        self.show_extensions = self.sidebar_view == Some(SidebarView::Extensions);
     }
 
     fn sync_active_tab(&mut self) {
@@ -3997,25 +4055,90 @@ impl OcelotApp {
     }
 
     fn render_activity_bar(&mut self, ui: &mut egui::Ui) {
-        let show_explorer = true;
         let buttons = [
-            ("Explorer", "workbench.view.explorer", show_explorer),
-            ("Search", "workbench.view.search", self.show_global_search),
-            ("SCM", "workbench.view.scm", self.show_scm),
-            ("Debug", "workbench.view.debug", self.show_debug),
+            ("Explorer", "workbench.view.explorer", SidebarView::Explorer),
+            ("Search", "workbench.view.search", SidebarView::Search),
+            ("SCM", "workbench.view.scm", SidebarView::Scm),
+            ("Debug", "workbench.view.debug", SidebarView::Debug),
             (
                 "Extensions",
                 "workbench.view.extensions",
-                self.show_extensions,
+                SidebarView::Extensions,
             ),
         ];
         ui.vertical(|ui| {
-            for (label, cmd, active) in buttons {
+            for (label, cmd, view) in buttons {
+                let active = self.sidebar_view == Some(view);
                 if ui.selectable_label(active, label).clicked() {
                     self.apply_action(Action::Command(cmd.to_string()));
                 }
             }
         });
+    }
+
+    /// Draw the file tree viewlet.
+    fn render_tree(&mut self, ui: &mut egui::Ui) {
+        if self.workspace_root.is_none() {
+            ui.label("No folder open.");
+            return;
+        }
+        if let Some(path) = self.tree_panel.show_inside(ui) {
+            self.load_file(&path);
+        }
+    }
+
+    /// Draw the source-control viewlet.
+    fn render_scm(&mut self, ui: &mut egui::Ui) {
+        match self.scm_panel.as_mut() {
+            Some(scm) => scm.ui(ui),
+            None => {
+                ui.label("No repository detected.");
+            }
+        }
+    }
+
+    /// Draw the active sidebar viewlet, with the close button the old panels lacked.
+    ///
+    /// VS Code puts a close control in the viewlet's header, so the panel can be dismissed
+    /// without hunting through a menu. Only one viewlet exists at a time, which is what keeps
+    /// Search and Extensions from stacking.
+    fn render_sidebar(&mut self, ui: &mut egui::Ui) {
+        let Some(view) = self.sidebar_view else {
+            return;
+        };
+        let title = match view {
+            SidebarView::Explorer => "Explorer",
+            SidebarView::Search => "Global Search",
+            SidebarView::Scm => "Source Control",
+            SidebarView::Debug => "Run and Debug",
+            SidebarView::Extensions => "Extensions",
+        };
+        let mut close = false;
+        egui::TopBottomPanel::top("sidebar_header").show_inside(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Close (Escape)")
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        });
+        if close {
+            self.close_sidebar();
+            return;
+        }
+        match view {
+            SidebarView::Explorer => self.render_tree(ui),
+            SidebarView::Search => self.render_global_search(ui),
+            SidebarView::Scm => self.render_scm(ui),
+            SidebarView::Debug => self.render_debug(ui),
+            SidebarView::Extensions => self.render_extensions(ui),
+        }
     }
 
     fn render_breadcrumbs(&mut self, ui: &mut egui::Ui) {
@@ -4169,6 +4292,70 @@ mod tests {
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
         assert_eq!(app.buffer.len_lines(), 3);
+    }
+
+    /// Opening a second view must replace the first, never stack beside it.
+    ///
+    /// Regression: the view commands set independent `show_*` flags to `true` and never back
+    /// to `false`, so Search and Extensions could both be on screen at once.
+    #[test]
+    fn sidebar_views_are_mutually_exclusive() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.toggle_sidebar(SidebarView::Search);
+        assert!(app.show_global_search);
+
+        app.toggle_sidebar(SidebarView::Extensions);
+        assert!(app.show_extensions, "Extensions should be showing");
+        assert!(
+            !app.show_global_search,
+            "opening Extensions must close Global Search, not stack beside it"
+        );
+        assert_eq!(app.sidebar_view, Some(SidebarView::Extensions));
+    }
+
+    /// Clicking the already-active view collapses the sidebar, as in VS Code.
+    #[test]
+    fn toggling_active_sidebar_view_closes_it() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.toggle_sidebar(SidebarView::Search);
+        app.toggle_sidebar(SidebarView::Search);
+        assert_eq!(app.sidebar_view, None);
+        assert!(!app.show_global_search);
+    }
+
+    /// Closing the sidebar hides every view, so no panel is left orphaned on screen.
+    #[test]
+    fn close_sidebar_hides_all_views() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        for view in [
+            SidebarView::Explorer,
+            SidebarView::Search,
+            SidebarView::Scm,
+            SidebarView::Debug,
+            SidebarView::Extensions,
+        ] {
+            app.toggle_sidebar(view);
+            app.close_sidebar();
+            assert_eq!(app.sidebar_view, None, "{view:?} should be closed");
+            assert!(
+                !app.show_global_search && !app.show_scm && !app.show_debug && !app.show_extensions,
+                "closing the sidebar left a view visible"
+            );
+        }
+    }
+
+    /// The activity-bar command for a view must route through the single sidebar slot.
+    #[test]
+    fn view_commands_route_through_sidebar_slot() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.apply_action(Action::Command("workbench.view.search".to_string()));
+        assert_eq!(app.sidebar_view, Some(SidebarView::Search));
+        app.apply_action(Action::Command("workbench.view.extensions".to_string()));
+        assert_eq!(app.sidebar_view, Some(SidebarView::Extensions));
+        assert!(
+            !app.show_global_search,
+            "the Search panel stayed open after switching views"
+        );
     }
 
     /// Drive a real workspace search through the app's own wiring.
