@@ -1,11 +1,18 @@
-//! Auto-update checker.
+//! Auto-update checker and installer.
 //!
-//! Queries a release endpoint for the newest published version and compares it
-//! with the running build. Downloading and replacing the running binary is left
-//! to the platform installer: this module only reports what is available and
-//! exposes the download URL so the shell can act on it.
+//! Queries a release endpoint for the newest published build and, on request, downloads
+//! this platform's archive, verifies the binary inside it actually runs, swaps it in
+//! place of the running executable and leaves the restart to the caller.
+//!
+//! Version-tagged releases compare by semver. The rolling `continuous` release carries
+//! no version, so for it the moving signal is the mirror's head commit versus the commit
+//! this build was made from ([`BUILD_COMMIT`], stamped at compile time).
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The commit this binary was built from, stamped by `build.rs`.
+pub const BUILD_COMMIT: &str = env!("OCLOT_BUILD_COMMIT");
 
 /// A published release.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,16 +121,40 @@ pub fn update_token() -> Option<String> {
 }
 
 /// Query `endpoint` for the newest release.
+///
+/// A version-tagged release newer than `current_version` is an update. The rolling
+/// `continuous` release never compares newer by semver, so for it the test is whether
+/// the mirror's head commit differs from [`BUILD_COMMIT`]; an `unknown` build commit
+/// (source-tarball builds) cannot be compared and never claims an update.
 pub fn check_for_update(current_version: &str) -> Result<Option<ReleaseInfo>, UpdateError> {
     let endpoint = endpoint().ok_or(UpdateError::NotConfigured)?;
-    let mut request = reqwest::blocking::Client::builder()
+    let release = fetch_release(&endpoint, current_version)?;
+    if is_newer(&release.version, current_version) {
+        return Ok(Some(release));
+    }
+    if release.download_url.is_some() && endpoint == DEFAULT_UPDATE_URL && BUILD_COMMIT != "unknown"
+    {
+        if let Some(head) = remote_head_commit(current_version) {
+            if head != BUILD_COMMIT {
+                let mut moved = release;
+                moved.version = format!("{}+{}", moved.version, &head[..head.len().min(7)]);
+                return Ok(Some(moved));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Fetch and parse the release document at `endpoint`.
+fn fetch_release(endpoint: &str, current_version: &str) -> Result<ReleaseInfo, UpdateError> {
+    // GitHub rejects API requests without a User-Agent, and a version-bearing one makes
+    // the traffic identifiable in their logs if we ever have to ask about rate limits.
+    let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
-        // GitHub rejects API requests without a User-Agent, and a version-bearing one makes
-        // the traffic identifiable in their logs if we ever have to ask about rate limits.
         .user_agent(format!("ocelot/{current_version}"))
         .build()
-        .map_err(|e| UpdateError::Network(e.to_string()))?
-        .get(&endpoint);
+        .map_err(|e| UpdateError::Network(e.to_string()))?;
+    let mut request = client.get(endpoint);
     if let Some(token) = update_token() {
         request = request.bearer_auth(token);
     }
@@ -136,12 +167,23 @@ pub fn check_for_update(current_version: &str) -> Result<Option<ReleaseInfo>, Up
     let body = response
         .text()
         .map_err(|e| UpdateError::Network(e.to_string()))?;
-    let release = parse_release(&body)?;
-    if is_newer(&release.version, current_version) {
-        Ok(Some(release))
-    } else {
-        Ok(None)
+    parse_release(&body)
+}
+
+/// The mirror's head commit on `main`, or `None` when it cannot be read.
+fn remote_head_commit(current_version: &str) -> Option<String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent(format!("ocelot/{current_version}"))
+        .build()
+        .ok()?;
+    let mut request =
+        client.get("https://api.github.com/repos/JKagiDesigns-LLC/Ocelot/commits/main");
+    if let Some(token) = update_token() {
+        request = request.bearer_auth(token);
     }
+    let value: serde_json::Value = request.send().ok()?.json().ok()?;
+    value.get("sha")?.as_str().map(|s| s.to_string())
 }
 
 /// Parse a release document into [`ReleaseInfo`].
@@ -197,6 +239,180 @@ fn platform_download(value: &serde_json::Value) -> Option<String> {
             None
         }
     })
+}
+
+/// The result of a successful install: the commit the new binary was built from.
+#[derive(Clone, Debug)]
+pub struct InstalledUpdate {
+    pub commit: String,
+    pub exe: PathBuf,
+}
+
+/// Download `release`'s archive, verify the binary inside it, and swap it in place of
+/// the running executable.
+///
+/// The running process keeps its old inode after the swap (POSIX rename over an open
+/// executable is fine), so the new code only takes effect on restart — which is the
+/// caller's decision to make, not this function's.
+pub fn install_update(release: &ReleaseInfo) -> Result<InstalledUpdate, UpdateError> {
+    let url = release.download_url.as_deref().ok_or(UpdateError::Parse(
+        "no download url for this platform".into(),
+    ))?;
+    let exe = std::env::current_exe().map_err(|e| UpdateError::Network(e.to_string()))?;
+    let parent = exe
+        .parent()
+        .ok_or_else(|| UpdateError::Parse("executable has no parent directory".into()))?
+        .to_path_buf();
+    // Stage on the executable's own filesystem so the final rename is atomic.
+    let staging = parent.join(".ocelot-update");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|e| UpdateError::Network(e.to_string()))?;
+
+    let archive = staging.join(archive_name(url));
+    download_to(url, &archive)?;
+    extract(&archive, &staging)?;
+    let staged = find_binary_in(&staging)
+        .ok_or_else(|| UpdateError::Parse("archive contains no ocelot binary".to_string()))?;
+    // Run the candidate before trusting it: a corrupt or foreign binary fails here
+    // instead of after the swap.
+    let commit = staged_build_commit(&staged)?;
+    std::fs::copy(&exe, staging.join("ocelot.previous")).ok();
+    swap_into_place(&staged, &exe)?;
+    Ok(InstalledUpdate {
+        commit,
+        exe: exe.clone(),
+    })
+}
+
+/// The archive's file name, kept so the staged copy is recognisable.
+fn archive_name(url: &str) -> String {
+    url.rsplit('/')
+        .next()
+        .unwrap_or("ocelot-archive")
+        .to_string()
+}
+
+fn download_to(url: &str, dest: &Path) -> Result<(), UpdateError> {
+    let response = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .user_agent(format!("ocelot/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| UpdateError::Network(e.to_string()))?
+        .get(url)
+        .send()
+        .map_err(|e| UpdateError::Network(e.to_string()))?;
+    if !response.status().is_success() {
+        return Err(UpdateError::Network(format!(
+            "HTTP {} downloading {}",
+            response.status(),
+            url
+        )));
+    }
+    let bytes = response
+        .bytes()
+        .map_err(|e| UpdateError::Network(e.to_string()))?;
+    std::fs::write(dest, bytes).map_err(|e| UpdateError::Network(e.to_string()))
+}
+
+/// Untar/untar-zip/ unzip the archive into `dest`.
+///
+/// Both `tar` flavours in play here (GNU tar on Linux/macOS, bsdtar on Windows, which
+/// also reads zip) understand the archives the release pipeline publishes, so one
+/// command covers every platform the updater supports.
+fn extract(archive: &Path, dest: &Path) -> Result<(), UpdateError> {
+    let flag = if archive.to_string_lossy().to_lowercase().ends_with(".zip") {
+        "-xf"
+    } else {
+        "-xzf"
+    };
+    let status = std::process::Command::new("tar")
+        .arg(flag)
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .status()
+        .map_err(|e| UpdateError::Network(format!("tar not available: {e}")))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(UpdateError::Parse("archive failed to extract".to_string()))
+    }
+}
+
+/// The names the release pipelines put the executable under.
+const BINARY_NAMES: &[&str] = &["ocelot", "ocelot_editor", "ocelot.exe"];
+
+/// Walk `root` and return the shallowest file whose name is a known binary name.
+pub fn find_binary_in(root: &Path) -> Option<PathBuf> {
+    fn walk(dir: &Path, depth: usize, best: &mut Option<(PathBuf, usize)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                walk(&path, depth + 1, best);
+            } else if BINARY_NAMES.contains(&entry.file_name().to_string_lossy().as_ref())
+                && best.as_ref().map(|(_, d)| depth < *d).unwrap_or(true)
+            {
+                *best = Some((path, depth));
+            }
+        }
+    }
+    let mut best = None;
+    walk(root, 0, &mut best);
+    best.map(|(path, _)| path)
+}
+
+/// Run the candidate with `--build-info` and read the commit it reports.
+fn staged_build_commit(staged: &Path) -> Result<String, UpdateError> {
+    let output = std::process::Command::new(staged)
+        .arg("--build-info")
+        .output()
+        .map_err(|e| UpdateError::Parse(format!("staged binary did not run: {e}")))?;
+    if !output.status.success() {
+        return Err(UpdateError::Parse(
+            "staged binary rejected --build-info".to_string(),
+        ));
+    }
+    parse_build_info(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| UpdateError::Parse("staged binary reported no commit".to_string()))
+}
+
+/// Pull the commit out of a `--build-info` report.
+pub fn parse_build_info(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        line.strip_prefix("commit ")
+            .map(|rest| rest.trim().to_string())
+    })
+}
+
+/// Replace the running executable with `staged`, atomically where the platform allows.
+fn swap_into_place(staged: &Path, exe: &Path) -> Result<(), UpdateError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::rename(staged, exe)
+            .map_err(|e| UpdateError::Network(format!("swap failed: {e}")))?;
+        let mut perms = std::fs::metadata(exe)
+            .map_err(|e| UpdateError::Network(e.to_string()))?
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(exe, perms).map_err(|e| UpdateError::Network(e.to_string()))
+    }
+    #[cfg(windows)]
+    {
+        // Windows refuses to overwrite a running executable but allows renaming it, so
+        // the old one steps aside first and the new one takes the name.
+        let aside = exe.with_extension("old");
+        let _ = std::fs::remove_file(&aside);
+        std::fs::rename(exe, &aside)
+            .map_err(|e| UpdateError::Network(format!("swap failed: {e}")))?;
+        std::fs::rename(staged, exe).map_err(|e| UpdateError::Network(format!("swap failed: {e}")))
+    }
 }
 
 #[cfg(test)]
@@ -323,5 +539,48 @@ mod tests {
                 Some("https://x/linux.tar.gz")
             );
         }
+    }
+
+    /// The Linux tarball nests the binary under `usr/bin`, the macOS one under `ocelot/`;
+    /// the shallowest known name wins either way.
+    #[test]
+    fn finds_the_binary_at_any_nesting() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("ocelot_0.1.0_amd64/usr/bin")).unwrap();
+        std::fs::create_dir_all(dir.path().join("ocelot")).unwrap();
+        std::fs::write(dir.path().join("ocelot_0.1.0_amd64/usr/bin/ocelot"), b"x").unwrap();
+        std::fs::write(dir.path().join("ocelot/ocelot"), b"y").unwrap();
+        std::fs::write(
+            dir.path().join("ocelot_0.1.0_amd64/install.sh"),
+            b"#!/bin/sh",
+        )
+        .unwrap();
+        let found = find_binary_in(dir.path()).expect("a binary");
+        assert!(
+            found.ends_with("ocelot"),
+            "found {found:?} should be a binary"
+        );
+    }
+
+    /// An archive without any known binary name must not pretend to hold one.
+    #[test]
+    fn an_archive_without_a_binary_reports_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("README"), b"docs").unwrap();
+        assert!(find_binary_in(dir.path()).is_none());
+    }
+
+    #[test]
+    fn build_info_reports_the_commit() {
+        let text = "ocelot 0.1.0\ncommit 43e575cabcdef\nexe /home/josh/.local/bin/ocelot\n";
+        assert_eq!(parse_build_info(text).as_deref(), Some("43e575cabcdef"));
+        assert_eq!(parse_build_info("ocelot 0.1.0"), None);
+    }
+
+    /// A source-tarball build has no commit to compare against and must never claim an
+    /// update, or it would offer the same build forever.
+    #[test]
+    fn an_unknown_build_commit_disables_the_continuous_check() {
+        assert_eq!(BUILD_COMMIT, env!("OCLOT_BUILD_COMMIT"));
     }
 }

@@ -2,21 +2,82 @@
 //!
 //! Accepts the same shape of arguments VS Code's `code` command does: a path argument
 //! opens a folder as the workspace or a file in a tab, so the editor can be launched
-//! straight into a project from a terminal or a file manager.
+//! straight into a project from a terminal or a file manager. The maintenance flags
+//! (`--version`, `--build-info`, `--self-update`) serve scripts and the updater's own
+//! verification of a staged binary.
 
 use ocelot_gui::{OcelotApp, Shell};
 
 fn main() -> Result<(), eframe::Error> {
-    let mut app = OcelotApp::default();
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    let mut self_update = false;
     for arg in std::env::args().skip(1) {
-        // Flags are ignored rather than rejected: the argument shape is paths only, and
-        // refusing to start over an unrecognised flag would be worse than ignoring it.
-        if arg.starts_with('-') {
-            continue;
+        match arg.as_str() {
+            "--version" | "-V" => {
+                println!("ocelot {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--build-info" => {
+                println!("ocelot {}", env!("CARGO_PKG_VERSION"));
+                println!("commit {}", ocelot_gui::updater::BUILD_COMMIT);
+                if let Ok(exe) = std::env::current_exe() {
+                    println!("exe {}", exe.display());
+                }
+                return Ok(());
+            }
+            "--self-update" => {
+                self_update = true;
+            }
+            // Flags are ignored rather than rejected: the argument shape is paths only, and
+            // refusing to start over an unrecognised flag would be worse than ignoring it.
+            arg if arg.starts_with('-') => {}
+            _ => paths.push(std::path::PathBuf::from(arg)),
         }
-        if let Ok(path) = std::fs::canonicalize(&arg) {
+    }
+    if self_update {
+        return run_self_update();
+    }
+    let mut app = OcelotApp::default();
+    for path in paths {
+        if let Ok(path) = std::fs::canonicalize(&path) {
             app.open_path(path);
         }
     }
     Shell::new(app).run()
+}
+
+/// Check for a newer build and, when there is one, download, verify and swap it in.
+///
+/// Headless on purpose: this is the path a cron job or a wrapper script drives, and it
+/// lets the GUI's own install step be exercised without a window.
+fn run_self_update() -> Result<(), eframe::Error> {
+    let current = env!("CARGO_PKG_VERSION");
+    match ocelot_gui::updater::check_for_update(current) {
+        Err(e) => {
+            eprintln!("update check failed: {e}");
+            std::process::exit(1);
+        }
+        Ok(None) => {
+            println!(
+                "up to date (build {})",
+                &ocelot_gui::updater::BUILD_COMMIT
+                    [..ocelot_gui::updater::BUILD_COMMIT.len().min(7)]
+            );
+            std::process::exit(3);
+        }
+        Ok(Some(release)) => {
+            println!("update available: {}", release.version);
+            match ocelot_gui::updater::install_update(&release) {
+                Ok(update) => {
+                    println!("installed {}", &update.commit[..update.commit.len().min(7)]);
+                    println!("restart ocelot to apply");
+                    Ok(())
+                }
+                Err(e) => {
+                    eprintln!("install failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
 }

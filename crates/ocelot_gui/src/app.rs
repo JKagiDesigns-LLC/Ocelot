@@ -106,6 +106,18 @@ pub struct OcelotApp {
             Result<Option<crate::updater::ReleaseInfo>, crate::updater::UpdateError>,
         >,
     >,
+    /// The release the last successful check found, kept so the install step acts on it
+    /// without checking again.
+    last_release: Option<crate::updater::ReleaseInfo>,
+    /// Receives the result of an in-flight install.
+    install_receiver: Option<
+        std::sync::mpsc::Receiver<
+            Result<crate::updater::InstalledUpdate, crate::updater::UpdateError>,
+        >,
+    >,
+    /// Set once an update has been installed; the running process is still the old one
+    /// until the restart the user approves.
+    update_installed: Option<String>,
     debug_config: String,
     debug_running: bool,
     debug_status: String,
@@ -466,6 +478,9 @@ impl OcelotApp {
             update_status: String::new(),
             update_check_pending: false,
             update_receiver: None,
+            last_release: None,
+            install_receiver: None,
+            update_installed: None,
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
@@ -964,6 +979,7 @@ impl OcelotApp {
         self.poll_highlight_results();
         self.poll_debug_events();
         self.poll_update_check();
+        self.poll_install();
 
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
@@ -1547,7 +1563,12 @@ impl OcelotApp {
                 .show(ui.ctx(), |ui| {
                     ui.heading("Ocelot");
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.label(format!("Build commit: {}", crate::updater::BUILD_COMMIT));
                     ui.label("A fast, native code editor written in Rust.");
+                    ui.separator();
+                    if ui.button("Check for Updates").clicked() {
+                        self.check_for_updates();
+                    }
                     ui.separator();
                     // Credits live in THIRD-PARTY-NOTICES.md at the repository root; the
                     // entry only points at it, it repeats no notice text.
@@ -1562,6 +1583,7 @@ impl OcelotApp {
             }
         }
 
+        self.render_update_prompt(ui);
         self.render_notifications(ui);
     }
 
@@ -2478,6 +2500,9 @@ impl OcelotApp {
                     "ocelot.action.checkForUpdates" => {
                         self.check_for_updates();
                     }
+                    "ocelot.action.update.install" => {
+                        self.install_update_now();
+                    }
                     "ocelot.action.refreshScm" => {
                         if let Some(scm) = self.scm_panel.as_mut() {
                             scm.refresh();
@@ -2806,6 +2831,10 @@ impl OcelotApp {
             (
                 "Check for Updates".to_string(),
                 "ocelot.action.checkForUpdates".to_string(),
+            ),
+            (
+                "Install Update and Restart".to_string(),
+                "ocelot.action.update.install".to_string(),
             ),
         ];
         for cmd in &self.contributed_commands {
@@ -4340,6 +4369,7 @@ impl OcelotApp {
             Ok(Ok(Some(release))) => {
                 self.update_status = format!("Update available: {}", release.version);
                 self.status = self.update_status.clone();
+                self.last_release = Some(release.clone());
                 self.update_available = Some(release);
                 self.update_check_pending = false;
                 self.update_receiver = None;
@@ -4362,6 +4392,111 @@ impl OcelotApp {
                 self.update_receiver = None;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Download and swap in the update the last check found.
+    ///
+    /// Runs off the UI thread like the check does: an 11 MB archive on a slow link
+    /// must not freeze the window.
+    fn install_update_now(&mut self) {
+        if self.install_receiver.is_some() {
+            return;
+        }
+        let Some(release) = self
+            .last_release
+            .clone()
+            .or_else(|| self.update_available.clone())
+        else {
+            self.status = "No update to install — check for updates first".to_string();
+            return;
+        };
+        self.status = format!("Downloading update {}…", release.version);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = crate::updater::install_update(&release);
+            let _ = tx.send(result);
+        });
+        self.install_receiver = Some(rx);
+    }
+
+    /// Drain the install result, if one has arrived.
+    fn poll_install(&mut self) {
+        let Some(rx) = self.install_receiver.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(update)) => {
+                self.status = format!("Update installed ({}) — restart to apply", update.commit);
+                self.notify(format!(
+                    "Ocelot {} installed. Restart to apply.",
+                    update.commit
+                ));
+                self.update_installed = Some(update.commit);
+                self.update_available = None;
+                self.last_release = None;
+                self.install_receiver = None;
+            }
+            Ok(Err(e)) => {
+                self.status = format!("Update install failed: {e}");
+                self.push_problem("update".to_string(), e.to_string());
+                self.install_receiver = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.status = "Update install failed: worker stopped".to_string();
+                self.install_receiver = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// The prompt VS Code-style updaters show once the new binary is in place: the old
+    /// process is still running, so applying means restarting.
+    fn render_update_prompt(&mut self, ui: &mut egui::Ui) {
+        let Some(commit) = self.update_installed.clone() else {
+            return;
+        };
+        let mut restart = false;
+        let mut later = false;
+        egui::Window::new("Update installed")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ui.ctx(), |ui| {
+                ui.label(format!(
+                    "Ocelot {} is installed. The running window is still the old build.",
+                    &commit[..commit.len().min(7)]
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button("Restart now").clicked() {
+                        restart = true;
+                    }
+                    if ui.button("Later").clicked() {
+                        later = true;
+                    }
+                });
+            });
+        if restart {
+            self.restart_into_update();
+        }
+        if later {
+            self.update_installed = None;
+        }
+    }
+
+    /// Hand the process over to the binary just installed: spawn the new executable
+    /// with the same arguments and leave the old window behind.
+    fn restart_into_update(&mut self) {
+        let Ok(exe) = std::env::current_exe() else {
+            self.status = "Cannot restart: executable path unknown".to_string();
+            return;
+        };
+        match std::process::Command::new(exe)
+            .args(std::env::args().skip(1))
+            .spawn()
+        {
+            Ok(_) => std::process::exit(0),
+            Err(e) => self.status = format!("Restart failed: {e}"),
         }
     }
 
@@ -4745,9 +4880,9 @@ impl OcelotApp {
                         ))
                         .color(bright),
                     );
-                    let u = u.on_hover_text("Click to open the download page");
+                    let u = u.on_hover_text("Click to download and install this update");
                     if u.clicked() {
-                        self.notify(format!("Update available: {}", release.version));
+                        self.install_update_now();
                     }
                 }
                 let active_path = self
