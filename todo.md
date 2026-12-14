@@ -1,6 +1,7 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: bash(cd /mnt/storage/code/Public/Applications/ocelot && git add c) — passed, failed.** Committing the ocelot sidebar work and the todo record separatel -->
+<!-- where we left off: bash(cd /mnt/storage/code/Public/Applications/ocelot && git add c) — pass, clippy clean. Committing this last chrome piece and closing the todo. -->
+ ) — bash(cd /mnt/storage/code/Public/Applications/ocelot grep -n Clean. Now the activity bar text labels are the other obvious non-VS-Code tell. Without -->
   /** What t) [untranslated prose removed — this note is written in English] -->
   Attachment,
   isImage,
@@ -262,7 +263,7 @@
 - [x] jkd-ops: tests for ingest validation and auth
 - [x] ocelot: point OCELOT_TELEMETRY_URL at jkd-ops ingest in app defaults + docs
 - [x] ocelot: verify telemetry batch shape matches the ingest schema
-- [x] Ocelot IDE: pick and start next feature batch toward Eclipse/VS Community parity
+- [x] Ocelot IDE: pick and start next feature batch toward Eclipse/VS Community parity -- STARTED only: the brief was picked, not finished. See the chrome items below.
 
 ## Ocelot: settings toggles, jkd-ops deploy, roadmap features
 
@@ -294,4 +295,7 @@
 - [x] 3. Add a regression check for the hexiel vision fix
 - [x] You are carrying out ONE step of an approved plan. Do only this step.
 - [x] hexiel phone app does not accept images fix it
-- [~] all uncommited towork is from you dso finish it and work on all remaining tasks
+- [x] all uncommitted work is committed. hexiel-app: 4 commits (HEIC attach fix, scroll-follow, IME enter, dompurify 3.4.17->3.5.1), gate green each. ocelot: sidebar slot + theme chrome + activity bar icons + todo record.
+- [x] Ocelot VS Code chrome: theme now paints widget states (was panel_fill only); activity bar is icons with the active-view accent stripe, not text labels. Commit cdd9b43.
+- [x] Ocelot VS Code chrome: editor tabs now drawn as tabs (lighter active fill + accent top border). Commit 68f1260.
+- [ ] Ocelot VS Code chrome, remaining: a title bar, and an icon font for the activity bar. Both need a decision from you (see the reply).
