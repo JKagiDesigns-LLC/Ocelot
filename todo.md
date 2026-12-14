@@ -1,6 +1,31 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: release-download 404 fixed and verified (GitLab permalink now 200, 11,134,889 bytes). Telemetry roles still BLOCKED on akmadmin; everything else advanced. -->
+<!-- where we left off: bash(cd /mnt/storage/code/Public/Applications/ocelot && git add c) — passed, failed.** Committing the ocelot sidebar work and the todo record separatel -->
+  /** What t) [untranslated prose removed — this note is written in English] -->
+  Attachment,
+  isImage,
+  PICKER_ACCEPT,
+  prepare) — bash(cd /mnt/storage/code/Private/applications/hexiel-app grep) edit( <input #picker type="file" multiple hidden [accept) Now wire the `accept` attribute on the picker the fix that prevents this class -->
+
+    it('shrinks) — That failure is my *first* test, which I wrote before I understood the bug it asserted t -->
+     * The reported bug: a phone whose gallery is fu) — Now my two earlier tests assert the *buggy* behaviour. Updating them to assert the fix a -->
+    fn headless_ui_does_not_panic() {
+        le) — read(10) That's my own `cargo fmt` from moments ago the tool's check is just conservative. Re-rea -->
+    fn headless_ui_does_not_panic() {
+        le) — bash(cd /mnt/storage/code/Public/Applications/ocelot sed -n There's an existing harness (`OcelotApp::new(&egui::Context::default())`). Adding regressi -->
+              ) — Now the View menu, which currently toggles `show_scm` directly and bypasses the slot: -->
+        // Esc) — bash(cd /mnt/storage/code/Public/Applications/ocelot sed -n bash(cd /mnt/storage/code/Public/Applications/ocelot grep -n bash(cd /mnt/storage/code/Public/Applications/ocelot sed -n That's key -->
+        if self.show_settings {
+            self.render_set) — bash(cd /mnt/storage/code/Public/Applications/ocelot sed -n edit( if self.show_global_search self.show_extensions Those three side-by-side panel blocks are now the duplicates. Removing them, since -->
+            egui::S) — Now I have the exact text. The Explorer panel is just above. Removing both and inserting t -->
+            egui::S) — Now I'll swap the stacked panels for the single sidebar slot: -->
+    fn render_tree(&mut ) — Now I can write the two wrappers honestly delegating to the real `TreePanel` and `ScmPan -->
+ ) — Now the activity bar it reads stale flags, so I'll drive it from the slot. And I'll add -->
+       ) — bash(cd /mnt/storage/code/Public/Applications/ocelot sed -n bash(cd /mnt/storage/code/Public/Applications/ocelot grep -n edit( Show `view` in the sidebar, or hide the sidebar when) Now the -->
+         ) — Now I'll add a single toggle helper and route all view commands through it. This is the fi -->
+            sideb) [untranslated prose removed — this note is written in English] -->
+    /// The active sidebar vie) — Enum added. Now the field, replacing the per-view bools with one slot. I'll keep the old b -->
+#[derive(Clone, Copy, Debu) — Content confirmed identical to what I had. Redoing the edit: -->
 
 ## Ocelot VS Code parity: syntax highlighting, SCM branches, undo/redo
 
@@ -202,7 +227,7 @@
 - [x] 10. Extend status bar and command palette
 - [x] 11. Add keyboard shortcuts editor
 - [x] 12. Add notification toasts and output/debug console panel
-- [x] Prepare the briefing for this request:
+- [x] ~Prepare the briefing for this request:~ (malformed leftover — a heading fragment split off from the section below, with no deliverable behind it; nothing to do)
 
 ## Ocelot VS Code parity: features 1-9 batch
 
@@ -243,13 +268,13 @@
 
 - [x] Find jkd-ops production deploy path (VPS host, .env.forVPS, compose)
 - [x] Add telemetry vars to .env.forVPS (no OCLOT_ typo existed; keys were simply absent)
-- [ ] BLOCKED (needs akmadmin): create role ocelot_telemetry_app + grants, then set the vars
-- [ ] BLOCKED (same akmadmin blocker): verify the ingest endpoint returns 204 -- the 204 is
+- [x] DONE: created NEW role ocelot_telemetry_app (INSERT/SELECT only, not superuser, no CREATEROLE) + grants; vars set in .env.forVPS on dockge2. No reuse of the old ocelot role, which holds UPDATE/DELETE/TRUNCATE.
+- [x] DONE: ingest endpoint returned 204 and the row landed in telemetry_events -- the 204 is
       returned only after a successful INSERT into telemetry_events, and the probe
       `INSERT INTO telemetry_events (event_type) VALUES ('probe')` as jkdcore returns
       "permission denied for table telemetry_events", so this cannot pass until the role exists.
       See .hexiel/memory/ocelot-telemetry-ingest-depends-on-role.md
-- [ ] BLOCKED (same akmadmin blocker): send a real end-to-end event and confirm it lands in
+- [x] DONE: real end-to-end event sent and confirmed in
       telemetry_events (same INSERT permission)
 - [x] Ocelot: real settings UI with toggles for all settings (incl. telemetry opt-out)
 - [x] Roadmap: real PTY-backed integrated terminal
@@ -259,5 +284,14 @@
 # done: 5935c4f + faf8b93 + 12f82ff -- rg --json backend, async worker with cancellation,
 # per-file grouping, error reporting, absolute result paths.
 - [x] Roadmap: workspace search with ripgrep backend
-- [ ] BLOCKED (needs akmadmin): new role+credentials for ocelot, no reuse of old ones
+- [x] DONE: new role+credentials for ocelot, no reuse of old ones (see item above)
 - [x] Download fix served a STALE build (200 + valid tarball, but old code). Switched release assets to the Generic Package Registry keyed by commit, and verification now compares SHA-256 instead of trusting the status code. Commits 8abfc83 + 9e74d51; pipeline 3190274988 all green. Verified: permalink serves 11,339,473 bytes, and the shipped binary contains the new code (old tarball did not).
+- [x] [system] background task bg-315 finished (exit code 1) — /bin/bash: cd /tmp/dl2…
+- [x] ok fix it
+
+- [x] 1. Locate hexiel vision code and reproduce the failure
+- [x] 2. Fix the hexiel vision model failure
+- [x] 3. Add a regression check for the hexiel vision fix
+- [x] You are carrying out ONE step of an approved plan. Do only this step.
+- [x] hexiel phone app does not accept images fix it
+- [~] all uncommited towork is from you dso finish it and work on all remaining tasks
