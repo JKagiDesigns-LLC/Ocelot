@@ -4124,136 +4124,170 @@ impl OcelotApp {
     }
 
     /// Renders the extensions panel on the right side.
+    /// The Extensions viewlet, drawn the way VS Code draws it: a search field,
+    /// result cards wearing their origin chip, and one Installed section. It
+    /// renders into the sidebar slot like every other viewlet — opening a
+    /// nested panel here is what made the old layout look wrong — and the
+    /// "no extensions" line appears once, not twice.
     fn render_extensions(&mut self, ui: &mut egui::Ui) {
-        egui::SidePanel::right("extensions_panel")
-            .resizable(true)
-            .default_width(320.0)
-            .show_inside(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.heading("Extensions");
-                    ui.separator();
-
-                    ui.horizontal(|ui| {
-                        ui.label("Marketplace:");
-                        let response = ui.text_edit_singleline(&mut self.extension_query);
-                        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            self.search_marketplace();
-                        }
-                        if ui.button("Search").clicked() {
-                            self.search_marketplace();
-                        }
-                    });
-                    if !self.extension_install_status.is_empty() {
-                        ui.label(&self.extension_install_status);
-                    }
-                    if !self.ocelot_catalog.is_empty() || !self.vscode_results.is_empty() {
-                        ui.separator();
-                        ui.heading("Search Results");
-                        egui::ScrollArea::vertical()
-                            .max_height(320.0)
-                            .show(ui, |ui| {
-                                // One list, both sources: Ocelot's catalog first, then
-                                // live VS Code hits, each row wearing its origin chip.
-                                let catalog = self.ocelot_catalog.clone();
-                                for entry in &catalog {
-                                    let mut pick = None;
-                                    ui.horizontal(|ui| {
-                                        Self::origin_chip(
-                                            ui,
-                                            "Ocelot",
-                                            ui.visuals().selection.bg_fill,
-                                        );
-                                        ui.label(format!("{} {}", entry.name, entry.version));
-                                        if ui.button("Install").clicked() {
-                                            pick = Some(entry.clone());
-                                        }
-                                    });
-                                    ui.label(format!(
+        let dim = ui.visuals().widgets.inactive.fg_stroke.color;
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(icons::SEARCH.to_string());
+                let response = ui.text_edit_singleline(&mut self.extension_query);
+                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    self.search_marketplace();
+                }
+                if ui
+                    .small_button(icons::SEARCH.to_string())
+                    .on_hover_text("Search both marketplaces (Enter)")
+                    .clicked()
+                {
+                    self.search_marketplace();
+                }
+            });
+            if !self.extension_install_status.is_empty() {
+                ui.label(
+                    egui::RichText::new(&self.extension_install_status)
+                        .size(11.0)
+                        .color(dim),
+                );
+            }
+            if !self.ocelot_catalog.is_empty() || !self.vscode_results.is_empty() {
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    // One list, both sources: Ocelot's catalog first, then live
+                    // VS Code hits, each row wearing its origin chip.
+                    let catalog = self.ocelot_catalog.clone();
+                    for entry in &catalog {
+                        let mut pick = None;
+                        ui.horizontal(|ui| {
+                            Self::origin_chip(ui, "Ocelot", ui.visuals().selection.bg_fill);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} {}",
+                                        entry.name, entry.version
+                                    ))
+                                    .strong(),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
                                         "{} · {} installs",
                                         entry.category, entry.installs
-                                    ));
-                                    ui.label(&entry.description);
-                                    if let Some(entry) = pick {
-                                        self.install_from_catalog(&entry);
-                                    }
-                                }
-                                let hits = self.vscode_results.clone();
-                                for hit in &hits {
-                                    let mut pick = None;
-                                    ui.horizontal(|ui| {
-                                        Self::origin_chip(
-                                            ui,
-                                            "VS Code",
-                                            egui::Color32::from_rgb(0x00, 0x78, 0xD4),
-                                        );
-                                        ui.label(format!(
-                                            "{} {} · {} installs",
-                                            hit.label(),
-                                            hit.version,
-                                            hit.download_count
-                                        ));
-                                        if ui.button("Install").clicked() {
-                                            pick = Some(hit.clone());
-                                        }
-                                    });
-                                    ui.label(&hit.description);
-                                    if let Some(hit) = pick {
-                                        self.install_vsix(&hit);
-                                    }
-                                }
+                                    ))
+                                    .size(11.0)
+                                    .color(dim),
+                                );
                             });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Install").clicked() {
+                                        pick = Some(entry.clone());
+                                    }
+                                },
+                            );
+                        });
+                        ui.label(
+                            egui::RichText::new(&entry.description)
+                                .size(11.0)
+                                .color(dim),
+                        );
+                        ui.add_space(6.0);
+                        if let Some(entry) = pick {
+                            self.install_from_catalog(&entry);
+                        }
                     }
-                    ui.separator();
-
-                    ui.heading("Installed");
-                    if ui.button("Load local .ocx").clicked() {
+                    let hits = self.vscode_results.clone();
+                    for hit in &hits {
+                        let mut pick = None;
+                        ui.horizontal(|ui| {
+                            Self::origin_chip(
+                                ui,
+                                "VS Code",
+                                egui::Color32::from_rgb(0x00, 0x78, 0xD4),
+                            );
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("{} {}", hit.label(), hit.version))
+                                        .strong(),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!("{} installs", hit.download_count))
+                                        .size(11.0)
+                                        .color(dim),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Install").clicked() {
+                                        pick = Some(hit.clone());
+                                    }
+                                },
+                            );
+                        });
+                        ui.label(egui::RichText::new(&hit.description).size(11.0).color(dim));
+                        ui.add_space(6.0);
+                        if let Some(hit) = pick {
+                            self.install_vsix(&hit);
+                        }
+                    }
+                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("INSTALLED")
+                        .size(11.0)
+                        .strong()
+                        .color(dim),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button(icons::PLUS.to_string())
+                        .on_hover_text("Load a local .ocx package")
+                        .clicked()
+                    {
                         if let Some(path) = rfd::FileDialog::new().pick_file() {
                             self.load_local_extension(&path);
                         }
                     }
-                    if !self.extension_host.active_extension_ids().is_empty() {
-                        egui::ScrollArea::vertical()
-                            .max_height(ui.available_height() - 120.0)
-                            .show(ui, |ui| {
-                                let active: Vec<String> =
-                                    self.extension_host.active_extension_ids();
-                                for id in active {
-                                    ui.horizontal(|ui| {
-                                        ui.label(&id);
-                                        if ui.small_button("Stop").clicked() {
-                                            let _ = self.extension_host.stop_extension(&id);
-                                            self.status = format!("Stopped extension: {}", id);
-                                        }
-                                    });
-                                }
-                            });
-                    } else {
-                        ui.label("No extensions currently running.");
-                    }
-                    let active: Vec<String> = self.extension_host.active_extension_ids();
-                    if active.is_empty() {
-                        ui.label("No extensions currently running.");
-                    } else {
-                        egui::ScrollArea::vertical()
-                            .max_height(ui.available_height() - 100.0)
-                            .show(ui, |ui| {
-                                for id in active {
-                                    ui.horizontal(|ui| {
-                                        ui.label(&id);
-                                        if ui.small_button("Stop").clicked() {
-                                            let _ = self.extension_host.stop_extension(&id);
-                                            self.status = format!("Stopped extension: {}", id);
-                                        }
-                                    });
-                                }
-                            });
-                    }
-
-                    ui.separator();
-                    ui.heading("Dev: Spawn Extension");
-                    ui.label("Open the integrated terminal to run an extension binary.");
                 });
             });
+            let active: Vec<String> = self.extension_host.active_extension_ids();
+            if active.is_empty() {
+                ui.label(
+                    egui::RichText::new("No extensions installed yet.")
+                        .size(11.0)
+                        .color(dim),
+                );
+            } else {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for id in active {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&id).size(12.0));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("Stop").clicked() {
+                                        let _ = self.extension_host.stop_extension(&id);
+                                        self.status = format!("Stopped extension: {}", id);
+                                    }
+                                },
+                            );
+                        });
+                    }
+                });
+            }
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("Dev: run an extension binary from the integrated terminal.")
+                    .size(11.0)
+                    .color(dim),
+            );
+        });
     }
 
     fn load_local_extension(&mut self, path: &std::path::Path) {
