@@ -418,6 +418,19 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
       - Register both against project 90149070 as protected-unprotected
         runners with `run_untagged = false` so a stray job cannot land on
         the wrong platform.
+      - Disk (owner offered space or an external drive, 2026-12-14): the
+        box reports ~18 GiB free on the container. Reclaimable without
+        touching the external drive: `~/Library/Developer` is ~19G of
+        CoreSimulator/CoreDevice/DVTDownloads, `~/Downloads` 2.4G,
+        `~/Library/Caches` 1G. A Windows ARM VM image plus disk needs more
+        than what is free now, so either prune the Developer directory
+        first or put the VM disk on the external drive.
+      - Cheapest coverage first: the GitHub Actions Release run already has
+        macos-latest and windows-latest runners and only fails its build
+        steps (logs not public; reproduce signed-in). If that failure is
+        fixed, real mac/Windows coverage exists without any VM, and the
+        GitLab test-macos/test-windows jobs can simply be dropped. Do that
+        probe before building a VM.
       Related, same family: the GitHub Actions Release run fails its
       macos-latest and windows-latest "Build release binaries" steps while
       ubuntu succeeds (linux assets upload fine). Until that is fixed the
