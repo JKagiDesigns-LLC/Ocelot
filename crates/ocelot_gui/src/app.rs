@@ -130,6 +130,12 @@ pub struct OcelotApp {
     drop_text_events: bool,
     /// When a scheduled automatic restart fires (install with nothing unsaved).
     restart_after: Option<std::time::Instant>,
+    /// Build/test tasks discovered from the workspace, if any.
+    tasks: Option<ocelot_core::tasks::TasksFile>,
+    /// Label of the task currently running, if any.
+    task_running: Option<String>,
+    /// Receives task outcomes, off the UI thread.
+    task_receiver: Option<std::sync::mpsc::Receiver<TaskOutcome>>,
     debug_config: String,
     debug_running: bool,
     debug_status: String,
@@ -260,6 +266,14 @@ pub struct Problem {
     pub message: String,
 }
 
+/// The outcome of one workspace task run.
+#[derive(Clone, Debug)]
+struct TaskOutcome {
+    label: String,
+    ok: bool,
+    lines: Vec<String>,
+}
+
 /// What the Explorer's "new" button is waiting for a name for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NewEntry {
@@ -294,6 +308,20 @@ struct CatalogEntry {
     /// Version the catalog lists.
     #[serde(default)]
     version: String,
+}
+
+/// Merge a task's stdout and stderr into output lines, losing no content.
+fn merge_stream_lines(stdout: &[u8], stderr: &[u8]) -> Vec<String> {
+    let mut lines = String::from_utf8_lossy(stdout)
+        .lines()
+        .map(|l| l.to_string())
+        .collect::<Vec<_>>();
+    lines.extend(
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .map(|l| l.to_string()),
+    );
+    lines
 }
 
 /// Fetch Ocelot's catalog, the same JSON the website marketplace renders.
@@ -577,6 +605,9 @@ impl OcelotApp {
             update_installed: None,
             drop_text_events: false,
             restart_after: None,
+            tasks: None,
+            task_running: None,
+            task_receiver: None,
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
@@ -947,6 +978,7 @@ impl OcelotApp {
             self.scm_panel = Some(ScmPanel::new(&path.display().to_string()));
             self.sidebar_view = Some(SidebarView::Explorer);
             self.sync_sidebar_flags();
+            self.load_workspace_tasks();
             self.status = format!("Workspace opened: {}", path.display());
         } else if path.is_file() {
             self.load_file(&path);
@@ -1093,6 +1125,7 @@ impl OcelotApp {
         self.poll_update_check();
         self.poll_install();
         self.poll_marketplace();
+        self.poll_tasks();
 
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
@@ -1267,8 +1300,9 @@ impl OcelotApp {
                             self.tree_panel.open_folder();
                             if let Some(root) = self.tree_panel.tree.root().map(|p| p.to_path_buf()) {
                                 self.workspace_root = Some(root);
-                              self.status = "Workspace opened".to_string();
-                          }
+                                self.load_workspace_tasks();
+                                self.status = "Workspace opened".to_string();
+                            }
                                                 ui.close_menu();
                       }
                       if ui.button("Save").clicked() {
@@ -1499,6 +1533,15 @@ impl OcelotApp {
                         if let Some(path) = self.active_path() {
                             self.toggle_breakpoint_at_line(&path, self.cursor_line() as u32);
                         }
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Run Build Task").clicked() {
+                        self.apply_action(Action::Command("tasks.run.build".to_string()));
+                        ui.close_menu();
+                    }
+                    if ui.button("Run Test Task").clicked() {
+                        self.apply_action(Action::Command("tasks.run.test".to_string()));
                         ui.close_menu();
                     }
                 });
@@ -2676,6 +2719,8 @@ impl OcelotApp {
                     "ocelot.action.update.install" => {
                         self.install_update_now();
                     }
+                    "tasks.run.build" => self.run_group_task(ocelot_core::tasks::TaskGroup::Build),
+                    "tasks.run.test" => self.run_group_task(ocelot_core::tasks::TaskGroup::Test),
                     "ocelot.action.refreshScm" => {
                         if let Some(scm) = self.scm_panel.as_mut() {
                             scm.refresh();
@@ -2709,6 +2754,7 @@ impl OcelotApp {
                         if let Some(root) = self.tree_panel.tree.root().map(|p| p.to_path_buf()) {
                             self.workspace_root = Some(root.clone());
                             self.scm_panel = Some(ScmPanel::new(&root.display().to_string()));
+                            self.load_workspace_tasks();
                             self.status = "Workspace opened".to_string();
                         }
                     }
@@ -3072,6 +3118,14 @@ impl OcelotApp {
             (
                 "Install Update and Restart".to_string(),
                 "ocelot.action.update.install".to_string(),
+            ),
+            (
+                "Tasks: Run Build Task".to_string(),
+                "tasks.run.build".to_string(),
+            ),
+            (
+                "Tasks: Run Test Task".to_string(),
+                "tasks.run.test".to_string(),
             ),
         ];
         for cmd in &self.contributed_commands {
@@ -4436,6 +4490,138 @@ impl OcelotApp {
         });
         self.marketplace_receiver = Some(rx);
         self.extension_install_status = "Searching both marketplaces…".to_string();
+    }
+
+    /// Discover the workspace's build/test tasks; called whenever the workspace
+    /// changes so the Run menu and palette stay truthful.
+    fn load_workspace_tasks(&mut self) {
+        match self.workspace_root.clone() {
+            Some(root) => match ocelot_core::tasks::load(&root) {
+                Ok(file) => self.tasks = file,
+                Err(e) => {
+                    self.tasks = None;
+                    self.status = format!("Task file unreadable: {e}");
+                }
+            },
+            None => self.tasks = None,
+        }
+    }
+
+    /// Run every task of one group, the way VS Code's default build task and
+    /// Eclipse's "Build Project" do.
+    fn run_group_task(&mut self, group: ocelot_core::tasks::TaskGroup) {
+        if self.task_receiver.is_some() {
+            self.status = "A task is already running".to_string();
+            return;
+        }
+        let Some(tasks) = self.tasks.clone() else {
+            self.notify(
+                "No tasks in this workspace: add .ocelot/tasks.json or .vscode/tasks.json"
+                    .to_string(),
+            );
+            return;
+        };
+        let picked: Vec<ocelot_core::tasks::TaskSpec> =
+            tasks.of_group(group).into_iter().cloned().collect();
+        if picked.is_empty() {
+            self.notify(format!("No {:?} tasks in this workspace", group));
+            return;
+        }
+        let cwd_root = self.workspace_root.clone();
+        let first_label = picked[0].label.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for task in picked {
+                let cwd = task.cwd.clone().or_else(|| cwd_root.clone());
+                let mut line = task.command.clone();
+                for arg in &task.args {
+                    line.push(' ');
+                    line.push_str(arg);
+                }
+                let mut cmd = if cfg!(unix) {
+                    let mut c = std::process::Command::new("sh");
+                    c.arg("-c").arg(&line);
+                    c
+                } else {
+                    let mut c = std::process::Command::new("cmd");
+                    c.arg("/C").arg(&line);
+                    c
+                };
+                if let Some(dir) = cwd {
+                    cmd.current_dir(dir);
+                }
+                let outcome = match cmd.output() {
+                    Ok(output) => TaskOutcome {
+                        label: task.label.clone(),
+                        ok: output.status.success(),
+                        lines: merge_stream_lines(&output.stdout, &output.stderr),
+                    },
+                    Err(e) => TaskOutcome {
+                        label: task.label.clone(),
+                        ok: false,
+                        lines: vec![format!("failed to start: {e}")],
+                    },
+                };
+                let _ = tx.send(outcome);
+            }
+        });
+        self.task_running = Some(first_label);
+        self.task_receiver = Some(rx);
+        self.status = format!(
+            "Running task {}…",
+            self.task_running.as_deref().unwrap_or("")
+        );
+    }
+
+    /// Drain task outcomes as they arrive; the worker disconnects when the last
+    /// one is sent, which is when the running marker clears.
+    fn poll_tasks(&mut self) {
+        let Some(rx) = self.task_receiver.take() else {
+            return;
+        };
+        let mut disconnected = false;
+        loop {
+            match rx.try_recv() {
+                Ok(outcome) => self.finish_task(outcome),
+                // Empty mid-run just means the worker is still busy; it retries
+                // next frame. Disconnected means the worker finished every task.
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
+            }
+        }
+        if disconnected {
+            self.task_receiver = None;
+            self.task_running = None;
+        } else {
+            self.task_receiver = Some(rx);
+        }
+    }
+
+    fn finish_task(&mut self, outcome: TaskOutcome) {
+        self.output_lines.extend(outcome.lines.iter().cloned());
+        if self.output_lines.len() > 2000 {
+            self.output_lines.drain(..self.output_lines.len() - 2000);
+        }
+        self.show_panel = true;
+        self.panel_tab = PanelTab::Output;
+        self.task_running = Some(outcome.label.clone());
+        if outcome.ok {
+            self.status = format!("Task {} succeeded", outcome.label);
+            self.notify(format!("Task {} succeeded.", outcome.label));
+        } else {
+            self.status = format!("Task {} failed", outcome.label);
+            self.push_problem(
+                "task".to_string(),
+                format!("task {} failed; see the Output panel", outcome.label),
+            );
+            self.notify(format!(
+                "Task {} failed — see the Output panel.",
+                outcome.label
+            ));
+        }
     }
 
     /// Drain the combined search result, if one has arrived.

@@ -12,6 +12,7 @@ pub mod search;
 pub mod settings;
 pub mod snippets;
 pub mod syntax;
+pub mod tasks;
 pub mod terminal;
 pub mod theme;
 pub mod workspace;
