@@ -9,6 +9,7 @@ use ocelot_core::{
 use ocelot_extension_host::Registry;
 
 use crate::ai_worker::AiWorker;
+use crate::icons;
 use crate::lsp_worker::LspWorker;
 use crate::scm_panel::ScmPanel;
 use crate::telemetry::{TelemetryConfig, TelemetryWorker};
@@ -145,8 +146,23 @@ pub struct OcelotApp {
     blame_annotations: Vec<(usize, String)>,
     // Notifications / output
     notifications: Vec<(String, std::time::Instant)>,
-    show_output: bool,
     output_lines: Vec<String>,
+    /// Which tab the bottom panel dock shows.
+    panel_tab: PanelTab,
+    /// Whether the bottom panel dock is open at all.
+    show_panel: bool,
+    /// Files opened this session, oldest first, for the welcome page's Recent list.
+    recent_files: Vec<std::path::PathBuf>,
+    /// Keyboard selection inside the command palette quick pick.
+    command_palette_selection: usize,
+    /// Problems reported by LSP and other components, shown in the Problems panel tab.
+    problems: Vec<Problem>,
+    /// Whether the About window is open.
+    show_about: bool,
+    /// The kind of entry the Explorer is waiting for a name for, if any.
+    new_entry: Option<NewEntry>,
+    /// The name typed into the Explorer's inline new-entry box.
+    new_entry_name: String,
     // Keybindings editor
     show_keybindings: bool,
     keybinding_search: String,
@@ -187,6 +203,44 @@ enum SplitOrientation {
 #[derive(Clone, Copy, Debug, Default)]
 struct EditorView {
     tab_index: usize,
+}
+
+/// Tabs of the bottom panel dock, in the order VS Code shows them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PanelTab {
+    #[default]
+    Problems,
+    Output,
+    DebugConsole,
+    Terminal,
+    Ports,
+}
+
+impl PanelTab {
+    /// The label drawn in the dock's tab strip.
+    pub fn label(self) -> &'static str {
+        match self {
+            PanelTab::Problems => "Problems",
+            PanelTab::Output => "Output",
+            PanelTab::DebugConsole => "Debug Console",
+            PanelTab::Terminal => "Terminal",
+            PanelTab::Ports => "Ports",
+        }
+    }
+}
+
+/// One entry of the Problems panel: a message plus the component that reported it.
+#[derive(Clone, Debug)]
+pub struct Problem {
+    pub source: String,
+    pub message: String,
+}
+
+/// What the Explorer's "new" button is waiting for a name for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewEntry {
+    File,
+    Folder,
 }
 
 /// The sidebar viewlets, of which at most one is visible at a time.
@@ -443,8 +497,15 @@ impl OcelotApp {
             show_blame_gutter: false,
             blame_annotations: Vec::new(),
             notifications: Vec::new(),
-            show_output: false,
             output_lines: Vec::new(),
+            panel_tab: PanelTab::default(),
+            show_panel: false,
+            recent_files: Vec::new(),
+            command_palette_selection: 0,
+            problems: Vec::new(),
+            show_about: false,
+            new_entry: None,
+            new_entry_name: String::new(),
             show_keybindings: false,
             keybinding_search: String::new(),
             pending_keybinding_chord: None,
@@ -731,6 +792,12 @@ impl OcelotApp {
                 self.buffer = buffer;
             }
             self.status = format!("Opened {}", path.display());
+            // Remember the file for the welcome page's Recent list, newest last and deduped.
+            self.recent_files.retain(|p| p != path);
+            self.recent_files.push(path.to_path_buf());
+            if self.recent_files.len() > 10 {
+                self.recent_files.drain(..self.recent_files.len() - 10);
+            }
             if let Some(root) = self.workspace_root.clone() {
                 let lang_id = ocelot_core::syntax::language_for_path(path)
                     .map(|l| l.to_string())
@@ -755,6 +822,25 @@ impl OcelotApp {
             self.request_highlight(path.to_path_buf());
         } else {
             self.status = "Failed to read file".to_string();
+        }
+    }
+
+    /// Open a path given from outside the UI — a command-line argument or the welcome page.
+    ///
+    /// Mirrors `code <path>`: a directory becomes the workspace (tree, SCM and the Explorer
+    /// viewlet all follow it), a file opens in a tab, anything else is reported, not ignored.
+    pub fn open_path(&mut self, path: std::path::PathBuf) {
+        if path.is_dir() {
+            self.tree_panel.open(&path);
+            self.workspace_root = Some(path.clone());
+            self.scm_panel = Some(ScmPanel::new(&path.display().to_string()));
+            self.sidebar_view = Some(SidebarView::Explorer);
+            self.sync_sidebar_flags();
+            self.status = format!("Workspace opened: {}", path.display());
+        } else if path.is_file() {
+            self.load_file(&path);
+        } else {
+            self.notify(format!("Path not found: {}", path.display()));
         }
     }
 
@@ -831,6 +917,23 @@ impl OcelotApp {
 
     /// Render the full application UI inside an egui context.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        // The window title follows the open file and workspace, the way VS Code names its
+        // window; it costs one viewport command per frame and saves a trip to the task bar.
+        let file_name = |p: &std::path::Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| p.display().to_string())
+        };
+        let title = match (&self.file_path, &self.workspace_root) {
+            (Some(file), Some(root)) => {
+                format!("{} – {} – Ocelot", file_name(file), file_name(root))
+            }
+            (Some(file), None) => format!("{} – Ocelot", file_name(file)),
+            (None, Some(root)) => format!("{} – Ocelot", file_name(root)),
+            (None, None) => "Ocelot".to_string(),
+        };
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::Title(title));
         // Escape dismisses the sidebar when nothing more urgent has focus, matching the
         // close button in the viewlet header.
         if self.sidebar_view.is_some()
@@ -985,8 +1088,13 @@ impl OcelotApp {
                     }
                     _ => {}
                 }
-            } else if let Some(err) = result.error {
+            } else if let Some(err) = &result.error {
                 self.status = format!("LSP {} error: {}", result.method, err);
+            }
+            // Every failed request lands in the Problems panel too, so a broken server is
+            // visible there and not only in the status strip.
+            if let Some(err) = &result.error {
+                self.push_problem(result.method.clone(), err.clone());
             }
         }
 
@@ -1051,16 +1159,114 @@ impl OcelotApp {
                           }
                                                 ui.close_menu();
                       }
-                    if ui.button("Save settings").clicked() {
-                        if let Some(path) = EditorSettings::user_file() {
-                            match self.settings.save(&path) {
-                                Ok(()) => {
-                                    self.status = format!("Saved settings to {}", path.display())
-                                }
-                                Err(e) => self.status = format!("Failed to save settings: {e}"),
+                    ui.separator();
+                    if ui.button("Save As…").clicked() {
+                        if let Some(path) = rfd::FileDialog::new().save_file() {
+                            if let Err(e) = std::fs::write(&path, self.buffer.text()) {
+                                self.status = format!("Failed to save: {e}");
+                            } else {
+                                self.file_path = Some(path.clone());
+                                self.load_file(&path);
+                                self.status = format!("Saved as {}", path.display());
                             }
                         }
-                                            ui.close_menu();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    ui.menu_button("Preferences", |ui| {
+                        if ui.button("Settings").clicked() {
+                            self.show_settings = true;
+                            ui.close_menu();
+                        }
+                        if ui.button("Keyboard Shortcuts").clicked() {
+                            self.show_keybindings = true;
+                            ui.close_menu();
+                        }
+                        ui.menu_button("Keymap", |ui| {
+                            if ui
+                                .selectable_label(self.settings.keymap == "vscode", "VSCode")
+                                .clicked()
+                            {
+                                self.settings.keymap = "vscode".to_string();
+                                self.apply_keymap();
+                                ui.close_menu();
+                            }
+                            if ui
+                                .selectable_label(self.settings.keymap == "vim", "VIM")
+                                .clicked()
+                            {
+                                self.settings.keymap = "vim".to_string();
+                                self.apply_keymap();
+                                ui.close_menu();
+                            }
+                        });
+                        ui.menu_button("Themes", |ui| {
+                            let mut theme_ids: Vec<String> =
+                                self.theme_registry.ids().into_iter().cloned().collect();
+                            for theme in &self.contributed_themes {
+                                if !theme_ids.contains(&theme.id) {
+                                    theme_ids.push(theme.id.clone());
+                                }
+                            }
+                            theme_ids.sort();
+                            for id in &theme_ids {
+                                let selected = self.settings.theme == *id;
+                                if ui
+                                    .selectable_label(selected, format!("Theme: {id}"))
+                                    .clicked()
+                                {
+                                    self.settings.theme = id.clone();
+                                    self.apply_theme(ui.ctx());
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        if ui.button("Save Settings Now").clicked() {
+                            if let Some(path) = EditorSettings::user_file() {
+                                match self.settings.save(&path) {
+                                    Ok(()) => {
+                                        self.status =
+                                            format!("Saved settings to {}", path.display())
+                                    }
+                                    Err(e) => {
+                                        self.status = format!("Failed to save settings: {e}")
+                                    }
+                                }
+                            }
+                            ui.close_menu();
+                        }
+                    });
+                });
+                ui.menu_button("Edit", |ui| {
+                    if ui.button("Undo").clicked() {
+                        self.undo_in_active_buffer();
+                        ui.close_menu();
+                    }
+                    if ui.button("Redo").clicked() {
+                        self.redo_in_active_buffer();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Find").clicked() {
+                        self.show_find_replace = true;
+                        self.find_current = 0;
+                        ui.close_menu();
+                    }
+                    if ui.button("Replace").clicked() {
+                        self.show_find_replace = true;
+                        self.find_current = 0;
+                        ui.close_menu();
+                    }
+                    if ui.button("Find in Files").clicked() {
+                        self.apply_action(Action::Command(
+                            "workbench.action.globalSearch".to_string(),
+                        ));
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Format Document").clicked() {
+                        self.format_document_or_selection(false);
+                        ui.close_menu();
                     }
                 });
                 ui.menu_button("AI", |ui| {
@@ -1081,54 +1287,116 @@ impl OcelotApp {
                       }
                 });
                 ui.menu_button("View", |ui| {
-                    if ui
-                        .selectable_label(self.show_scm, "Source Control")
-                        .clicked()
-                    {
-                        let opening = self.sidebar_view != Some(SidebarView::Scm);
-                        self.toggle_sidebar(SidebarView::Scm);
-                        if opening {
-                            if let Some(root) = self.workspace_root.as_ref() {
-                                self.scm_panel = Some(ScmPanel::new(&root.display().to_string()));
-                            }
-                        }
+                    if ui.button("Command Palette…").clicked() {
+                        self.show_command_palette = true;
+                        self.command_palette_filter.clear();
+                        self.command_palette_selection = 0;
                         ui.close_menu();
                     }
-                });
-                ui.menu_button("Preferences", |ui| {
-                      let mut theme_ids: Vec<String> =
-                          self.theme_registry.ids().into_iter().cloned().collect();
-                      for theme in &self.contributed_themes {
-                          if !theme_ids.contains(&theme.id) {
-                              theme_ids.push(theme.id.clone());
-                          }
-                      }
-                      theme_ids.sort();
-                      for id in &theme_ids {
-                        let selected = self.settings.theme == *id;
-                        if ui
-                            .selectable_label(selected, format!("Theme: {id}"))
-                            .clicked()
-                        {
-                            self.settings.theme = id.clone();
-                            self.apply_theme(ui.ctx());
+                    if ui.button("Go to File…").clicked() {
+                        self.apply_action(Action::Command("workbench.action.quickOpen".to_string()));
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let views = [
+                        (SidebarView::Explorer, "Explorer"),
+                        (SidebarView::Search, "Search"),
+                        (SidebarView::Scm, "Source Control"),
+                        (SidebarView::Debug, "Run and Debug"),
+                        (SidebarView::Extensions, "Extensions"),
+                    ];
+                    for (view, label) in views {
+                        let selected = self.sidebar_view == Some(view);
+                        if ui.selectable_label(selected, label).clicked() {
+                            self.toggle_sidebar(view);
                             ui.close_menu();
                         }
                     }
                     ui.separator();
-                    if ui.button("Extensions (Phase 3 Wired)").clicked() {
-                        self.status = "Extension host initialized".to_string();
-                                            ui.close_menu();
+                    if ui
+                        .selectable_label(self.show_panel && self.panel_tab == PanelTab::Terminal, "Terminal")
+                        .clicked()
+                    {
+                        self.apply_action(Action::Command(
+                            "workbench.action.terminal.toggleTerminal".to_string(),
+                        ));
+                        ui.close_menu();
                     }
-                    if ui.button("Keymap: vscode").clicked() {
-                        self.settings.keymap = "vscode".to_string();
-                        self.apply_keymap();
-                                            ui.close_menu();
+                    if ui
+                        .selectable_label(
+                            self.show_panel && self.panel_tab == PanelTab::Problems,
+                            "Problems",
+                        )
+                        .clicked()
+                    {
+                        self.apply_action(Action::Command(
+                            "workbench.actions.view.problems".to_string(),
+                        ));
+                        ui.close_menu();
                     }
-                    if ui.button("Keymap: vim").clicked() {
-                        self.settings.keymap = "vim".to_string();
-                        self.apply_keymap();
-                                            ui.close_menu();
+                });
+                ui.menu_button("Go", |ui| {
+                    if ui.button("Go to File…").clicked() {
+                        self.apply_action(Action::Command("workbench.action.quickOpen".to_string()));
+                        ui.close_menu();
+                    }
+                    if ui.button("Go to Symbol in File…").clicked() {
+                        self.show_outline = true;
+                        self.request_document_symbols();
+                        ui.close_menu();
+                    }
+                    if ui.button("Go to Definition").clicked() {
+                        self.trigger_lsp_at_cursor("textDocument/definition");
+                        ui.close_menu();
+                    }
+                    if ui.button("Show References").clicked() {
+                        self.trigger_lsp_at_cursor("textDocument/references");
+                        ui.close_menu();
+                    }
+                });
+                ui.menu_button("Run", |ui| {
+                    if ui.button("Start Debugging").clicked() {
+                        self.apply_action(Action::Command(
+                            "workbench.action.debug.start".to_string(),
+                        ));
+                        ui.close_menu();
+                    }
+                    if ui.button("Stop Debugging").clicked() {
+                        self.stop_debugging();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Toggle Breakpoint").clicked() {
+                        if let Some(path) = self.active_path() {
+                            self.toggle_breakpoint_at_line(&path, self.cursor_line() as u32);
+                        }
+                        ui.close_menu();
+                    }
+                });
+                ui.menu_button("Terminal", |ui| {
+                    if ui.button("New Terminal").clicked() {
+                        self.settings.show_terminal = true;
+                        self.show_panel = true;
+                        self.panel_tab = PanelTab::Terminal;
+                        self.sync_terminal_visibility();
+                        ui.close_menu();
+                    }
+                    if ui.button("Toggle Terminal").clicked() {
+                        self.apply_action(Action::Command(
+                            "workbench.action.terminal.toggleTerminal".to_string(),
+                        ));
+                        ui.close_menu();
+                    }
+                });
+                ui.menu_button("Help", |ui| {
+                    if ui.button("Check for Updates").clicked() {
+                        self.check_for_updates();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("About Ocelot").clicked() {
+                        self.show_about = true;
+                        ui.close_menu();
                     }
                 });
             });
@@ -1238,12 +1506,16 @@ impl OcelotApp {
         }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            self.render_panes(ui);
+            if self.open_files.is_empty() {
+                self.render_welcome(ui);
+            } else {
+                self.render_panes(ui);
+            }
         });
 
-        // Render panels
-        if self.settings.show_terminal {
-            self.render_terminal(ui);
+        // The bottom dock hosts Problems, Output, the debug console and the terminal.
+        if self.show_panel {
+            self.render_bottom_panel(ui);
         }
 
         if self.show_settings {
@@ -1252,10 +1524,6 @@ impl OcelotApp {
 
         if self.show_command_palette {
             self.render_command_palette(ui);
-        }
-
-        if self.show_output {
-            self.render_output_panel(ui);
         }
 
         if self.show_keybindings {
@@ -1270,30 +1538,213 @@ impl OcelotApp {
             self.render_rename(ui);
         }
 
+        if self.show_about {
+            let mut open = self.show_about;
+            egui::Window::new("About Ocelot")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    ui.heading("Ocelot");
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.label("A fast, native code editor written in Rust.");
+                    ui.separator();
+                    // Credits live in THIRD-PARTY-NOTICES.md at the repository root; the
+                    // entry only points at it, it repeats no notice text.
+                    ui.label("Icons: Lucide (ISC) — see THIRD-PARTY-NOTICES.md");
+                    ui.label("License: PolyForm Noncommercial 1.0.0");
+                    if ui.button("Close").clicked() {
+                        open = false;
+                    }
+                });
+            if !open {
+                self.show_about = false;
+            }
+        }
+
         self.render_notifications(ui);
     }
 
-    fn render_output_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Window::new("Output")
-            .collapsible(false)
+    /// The bottom dock: Problems, Output, Debug Console, Terminal and Ports as tabs, with the
+    /// close control VS Code puts at its right end.
+    fn render_bottom_panel(&mut self, ui: &mut egui::Ui) {
+        egui::TopBottomPanel::bottom("panel_dock")
             .resizable(true)
-            .default_size(egui::vec2(600.0, 200.0))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-20.0, -40.0))
-            .show(ui.ctx(), |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for line in &self.output_lines {
-                        ui.label(line);
-                    }
-                });
+            .default_height(240.0)
+            .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("Clear").clicked() {
-                        self.output_lines.clear();
+                    for tab in [
+                        PanelTab::Problems,
+                        PanelTab::Output,
+                        PanelTab::DebugConsole,
+                        PanelTab::Terminal,
+                        PanelTab::Ports,
+                    ] {
+                        let selected = self.panel_tab == tab;
+                        if ui.selectable_label(selected, tab.label()).clicked() {
+                            self.panel_tab = tab;
+                        }
                     }
-                    if ui.button("Close").clicked() {
-                        self.show_output = false;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(icons::X.to_string())
+                            .on_hover_text("Close panel")
+                            .clicked()
+                        {
+                            self.show_panel = false;
+                        }
+                    });
                 });
+                ui.separator();
+                match self.panel_tab {
+                    PanelTab::Problems => self.render_problems(ui),
+                    PanelTab::Output => self.render_output_content(ui),
+                    PanelTab::DebugConsole => self.render_debug_console(ui),
+                    PanelTab::Terminal => {
+                        if self.terminal.is_open() {
+                            self.terminal.ui(ui);
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label("No terminal running.");
+                                if ui.button("New Terminal").clicked() {
+                                    self.settings.show_terminal = true;
+                                    self.sync_terminal_visibility();
+                                }
+                            });
+                        }
+                    }
+                    PanelTab::Ports => {
+                        ui.label("No forwarded ports.");
+                    }
+                }
             });
+    }
+
+    /// The Problems tab: everything a language server or the app itself reported this session.
+    fn render_problems(&mut self, ui: &mut egui::Ui) {
+        if self.problems.is_empty() {
+            ui.label("No problems have been detected in the workspace.");
+            return;
+        }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for problem in &self.problems {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(icons::ALERT_TRIANGLE.to_string())
+                            .color(egui::Color32::from_rgb(255, 180, 60)),
+                    );
+                    ui.label(format!("{}: {}", problem.source, problem.message));
+                });
+            }
+        });
+    }
+
+    /// The Output tab: the lines the app has written to its log stream.
+    fn render_output_content(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                for line in &self.output_lines {
+                    ui.label(line);
+                }
+            });
+        if ui.button("Clear").clicked() {
+            self.output_lines.clear();
+        }
+    }
+
+    /// The Debug Console tab: session state and the stack of the last stop.
+    fn render_debug_console(&mut self, ui: &mut egui::Ui) {
+        ui.label(&self.debug_status);
+        if self.debug_call_stack.is_empty() {
+            ui.label("No stop points reached yet.");
+        } else {
+            ui.separator();
+            for (i, frame) in self.debug_call_stack.iter().enumerate() {
+                ui.label(format!("#{i} {frame}"));
+            }
+        }
+    }
+
+    /// The start page shown before any file is open: a greeting, the actions a new session
+    /// needs, and the files opened this session — the welcome tab VS Code draws in the editor.
+    fn render_welcome(&mut self, ui: &mut egui::Ui) {
+        let dim = ui.visuals().widgets.inactive.fg_stroke.color;
+        ui.vertical_centered(|ui| {
+            ui.add_space(48.0);
+            ui.label(egui::RichText::new("Ocelot").size(32.0).strong());
+            ui.label(egui::RichText::new("Editing at native speed.").color(dim));
+            ui.add_space(28.0);
+        });
+        ui.columns(2, |cols| {
+            cols[0].vertical(|ui| {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Start").strong().color(dim));
+                ui.add_space(6.0);
+                let rows = [
+                    (icons::FILE_PLUS, "New blank file"),
+                    (icons::FILE, "Open file…"),
+                    (icons::FOLDER, "Open folder…"),
+                    (icons::MORE, "Show all commands"),
+                ];
+                for (icon, label) in rows {
+                    let clicked = ui
+                        .selectable_label(false, format!("{icon}  {label}"))
+                        .clicked();
+                    if clicked {
+                        match label {
+                            "New blank file" => self.apply_action(Action::Command(
+                                "workbench.action.files.newUntitledFile".to_string(),
+                            )),
+                            "Open file…" => self.apply_action(Action::Command(
+                                "workbench.action.files.openFile".to_string(),
+                            )),
+                            "Open folder…" => self.apply_action(Action::Command(
+                                "workbench.action.files.openFolder".to_string(),
+                            )),
+                            _ => self.apply_action(Action::Command(
+                                "workbench.action.showCommands".to_string(),
+                            )),
+                        }
+                    }
+                }
+            });
+            cols[1].vertical(|ui| {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Recent").strong().color(dim));
+                ui.add_space(6.0);
+                if self.recent_files.is_empty() {
+                    ui.label(egui::RichText::new("No recent files").color(dim));
+                }
+                let recents = self.recent_files.clone();
+                for path in recents.iter().rev().take(8) {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    let clicked = ui
+                        .selectable_label(false, format!("{}  {name}", icons::for_path(path)))
+                        .clicked();
+                    if clicked {
+                        self.load_file(path);
+                    }
+                }
+            });
+        });
+        ui.add_space(20.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Ctrl+Shift+P  Command Palette")
+                    .color(dim)
+                    .size(12.0),
+            );
+            ui.label(
+                egui::RichText::new("·  Ctrl+P  Go to File")
+                    .color(dim)
+                    .size(12.0),
+            );
+            ui.label(egui::RichText::new("·  F1  Help").color(dim).size(12.0));
+        });
     }
 
     fn render_notifications(&mut self, ui: &mut egui::Ui) {
@@ -1360,7 +1811,6 @@ impl OcelotApp {
     }
 
     fn render_panes(&mut self, ui: &mut egui::Ui) {
-        self.render_breadcrumbs(ui);
         if self.panes.len() == 1 {
             self.render_pane_with_minimap(ui, 0);
             return;
@@ -1396,6 +1846,8 @@ impl OcelotApp {
     fn render_pane(&mut self, ui: &mut egui::Ui, pane_index: usize) {
         ui.vertical(|ui| {
             self.render_tab_bar_for_pane(ui, pane_index);
+            // Breadcrumbs sit under the tab strip, as VS Code places them.
+            self.render_breadcrumbs(ui);
             self.render_code_lenses(ui);
             self.render_fold_gutter(ui, pane_index);
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1528,8 +1980,10 @@ impl OcelotApp {
                     let selected = i == self.panes[pane_index].tab_index;
                     // VS Code's tab: the active one is a lighter fill carrying an accent border
                     // across its top, and the inactive ones are flat. Drawn by hand because
-                    // selectable_label gives a pill marker, not a tab.
-                    let text = name.to_owned();
+                    // selectable_label gives a pill marker, not a tab. The file-type glyph from
+                    // the Lucide font leads the name.
+                    let text = format!("{} {name}", icons::for_path(path));
+                    let file_name = name.to_owned();
                     let galley = ui.painter().layout_no_wrap(
                         text.clone(),
                         egui::FontId::proportional(13.0),
@@ -1571,6 +2025,8 @@ impl OcelotApp {
                             self.file_path = Some(path.clone());
                         }
                     }
+                    // The label carries the glyph, so the hover text spells the plain name.
+                    response.clone().on_hover_text(file_name);
                     if ui.small_button("×").clicked() {
                         close_index = Some(i);
                     }
@@ -2030,10 +2486,35 @@ impl OcelotApp {
                     "ocelot.action.toggleAi" => {}
                     "workbench.action.terminal.toggleTerminal" => {
                         self.settings.show_terminal = !self.settings.show_terminal;
+                        self.show_panel = true;
+                        self.panel_tab = PanelTab::Terminal;
+                        self.sync_terminal_visibility();
                     }
                     "workbench.action.output.toggleOutput" => {
-                        self.show_output = !self.show_output;
+                        if self.show_panel && self.panel_tab == PanelTab::Output {
+                            self.show_panel = false;
+                        } else {
+                            self.show_panel = true;
+                            self.panel_tab = PanelTab::Output;
+                        }
                     }
+                    "workbench.actions.view.problems" => {
+                        if self.show_panel && self.panel_tab == PanelTab::Problems {
+                            self.show_panel = false;
+                        } else {
+                            self.show_panel = true;
+                            self.panel_tab = PanelTab::Problems;
+                        }
+                    }
+                    "workbench.action.files.openFolder" => {
+                        self.tree_panel.open_folder();
+                        if let Some(root) = self.tree_panel.tree.root().map(|p| p.to_path_buf()) {
+                            self.workspace_root = Some(root.clone());
+                            self.scm_panel = Some(ScmPanel::new(&root.display().to_string()));
+                            self.status = "Workspace opened".to_string();
+                        }
+                    }
+                    "workbench.action.debug.stop" => self.stop_debugging(),
                     "workbench.action.openGlobalKeybindings" => {
                         self.show_keybindings = true;
                     }
@@ -2230,6 +2711,16 @@ impl OcelotApp {
     }
 
     /// Renders a VS Code-style command palette modal.
+    /// Record a problem for the Problems panel, capped so a broken server cannot fill memory.
+    fn push_problem(&mut self, source: String, message: String) {
+        self.problems.push(Problem { source, message });
+        if self.problems.len() > 200 {
+            self.problems.drain(..self.problems.len() - 200);
+        }
+    }
+
+    /// The quick pick: a borderless panel anchored under the title bar with a search field and
+    /// a keyboard-navigable list, the way VS Code draws its command palette.
     fn render_command_palette(&mut self, ui: &mut egui::Ui) {
         let mut commands: Vec<(String, String)> = vec![
             (
@@ -2323,41 +2814,89 @@ impl OcelotApp {
                 cmd.command.clone(),
             ));
         }
-        let available: Vec<&(String, String)> = commands
+        let filter = self.command_palette_filter.to_lowercase();
+        let available: Vec<(String, String)> = commands
             .iter()
-            .filter(|(label, _)| {
-                label
-                    .to_lowercase()
-                    .contains(&self.command_palette_filter.to_lowercase())
-            })
+            .filter(|(label, _)| label.to_lowercase().contains(&filter))
+            .map(|(label, cmd)| (label.clone(), cmd.clone()))
             .collect();
+        if self.command_palette_selection >= available.len() {
+            self.command_palette_selection = available.len().saturating_sub(1);
+        }
 
+        let mut activate: Option<usize> = None;
         egui::Window::new("Command Palette")
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 80.0))
+            .movable(false)
+            .default_width(620.0)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 60.0))
             .show(ui.ctx(), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(">");
-                    ui.text_edit_singleline(&mut self.command_palette_filter);
+                    ui.label(icons::SEARCH.to_string());
+                    let response = ui.text_edit_singleline(&mut self.command_palette_filter);
+                    if response.changed() {
+                        self.command_palette_selection = 0;
+                    }
+                    response.request_focus();
                 });
+                ui.separator();
                 egui::ScrollArea::vertical()
-                    .max_height(300.0)
+                    .max_height(320.0)
                     .show(ui, |ui| {
-                        for (label, cmd) in available {
-                            if ui.selectable_label(false, label.as_str()).clicked() {
-                                self.show_command_palette = false;
-                                self.apply_action(Action::Command(cmd.to_string()));
+                        for (i, (label, _cmd)) in available.iter().enumerate() {
+                            let selected = i == self.command_palette_selection;
+                            let row = ui.horizontal(|ui| {
+                                let r = ui.selectable_label(selected, label.as_str());
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new(_cmd)
+                                                .size(11.0)
+                                                .color(ui.visuals().text_color()),
+                                        );
+                                    },
+                                );
+                                r
+                            });
+                            let response = row.inner;
+                            if response.clicked() {
+                                activate = Some(i);
+                            }
+                            if response.hovered() {
+                                self.command_palette_selection = i;
                             }
                         }
                     });
-                if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                let down = ui.input(|i| i.key_pressed(egui::Key::ArrowDown));
+                let up = ui.input(|i| i.key_pressed(egui::Key::ArrowUp));
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if down && !available.is_empty() {
+                    self.command_palette_selection =
+                        (self.command_palette_selection + 1).min(available.len() - 1);
+                }
+                if up {
+                    self.command_palette_selection =
+                        self.command_palette_selection.saturating_sub(1);
+                }
+                if enter && !available.is_empty() {
+                    activate = Some(self.command_palette_selection);
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.show_command_palette = false;
                 }
             });
+        if let Some(i) = activate {
+            let cmd = available[i].1.clone();
+            self.show_command_palette = false;
+            self.apply_action(Action::Command(cmd));
+        }
     }
 
-    /// Renders the find/replace bar above the editor.
+    /// The find/replace widget, floating over the editor's top-right corner as in VS Code
+    /// rather than pushing the editor down as a docked bar did.
     fn render_find_replace_bar(&mut self, ui: &mut egui::Ui) {
         let matches = self.buffer.find_matches(&self.find_text);
         let match_count = matches.len();
@@ -2367,41 +2906,96 @@ impl OcelotApp {
             self.find_current + 1
         };
 
-        egui::TopBottomPanel::top("find_replace_bar").show_inside(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Find:");
-                ui.text_edit_singleline(&mut self.find_text);
-                ui.label("Replace:");
-                ui.text_edit_singleline(&mut self.replace_text);
-                if ui.button("Find Next").clicked() && !matches.is_empty() {
-                    self.find_current = (self.find_current + 1) % matches.len();
-                }
-                if ui.button("Find Previous").clicked() && !matches.is_empty() {
-                    self.find_current = (self.find_current + matches.len() - 1) % matches.len();
-                }
-                if ui.button("Replace").clicked() && !self.find_text.is_empty() {
-                    if let Some((start, end)) = matches.get(self.find_current) {
-                        let edit = TextEdit {
-                            range: Range {
-                                start: self.buffer.position_of_offset(*start),
-                                end: self.buffer.position_of_offset(*end),
-                            },
-                            new_text: self.replace_text.clone(),
-                        };
-                        self.buffer.apply_edit(&edit);
-                        self.find_current = self.find_current.min(matches.len().saturating_sub(2));
+        // Focus the find field once, on the frame the widget appears; re-requesting every
+        // frame would steal focus back from the replace field whenever it is clicked.
+        let focus_id = egui::Id::new("find_widget_focused");
+        let already = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(focus_id).unwrap_or(false));
+        let mut close = false;
+        egui::Window::new("Find Widget")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .movable(false)
+            .default_width(440.0)
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-28.0, 96.0))
+            .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    let find = ui.text_edit_singleline(&mut self.find_text);
+                    if !already {
+                        ui.ctx().data_mut(|d| d.insert_temp(focus_id, true));
+                        find.request_focus();
                     }
-                }
-                if ui.button("Replace All").clicked() && !self.find_text.is_empty() {
-                    self.buffer.replace_all(&self.find_text, &self.replace_text);
-                    self.find_current = 0;
-                }
-                ui.label(format!("{}/{}", current, match_count));
-                if ui.button("✕").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.show_find_replace = false;
-                }
+                    ui.label(
+                        egui::RichText::new(if match_count == 0 {
+                            "No results".to_string()
+                        } else {
+                            format!("{current} of {match_count}")
+                        })
+                        .size(11.0)
+                        .color(ui.visuals().widgets.inactive.fg_stroke.color),
+                    );
+                    if ui
+                        .small_button(icons::CHEVRON_UP.to_string())
+                        .on_hover_text("Previous match")
+                        .clicked()
+                        && !matches.is_empty()
+                    {
+                        self.find_current = (self.find_current + matches.len() - 1) % matches.len();
+                    }
+                    if ui
+                        .small_button(icons::CHEVRON_DOWN.to_string())
+                        .on_hover_text("Next match")
+                        .clicked()
+                        && !matches.is_empty()
+                    {
+                        self.find_current = (self.find_current + 1) % matches.len();
+                    }
+                    if ui
+                        .small_button(icons::X.to_string())
+                        .on_hover_text("Close (Escape)")
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.text_edit_singleline(&mut self.replace_text);
+                    if ui
+                        .button("Replace")
+                        .on_hover_text("Replace the current match")
+                        .clicked()
+                        && !self.find_text.is_empty()
+                    {
+                        if let Some((start, end)) = matches.get(self.find_current) {
+                            let edit = TextEdit {
+                                range: Range {
+                                    start: self.buffer.position_of_offset(*start),
+                                    end: self.buffer.position_of_offset(*end),
+                                },
+                                new_text: self.replace_text.clone(),
+                            };
+                            self.buffer.apply_edit(&edit);
+                            self.find_current =
+                                self.find_current.min(matches.len().saturating_sub(2));
+                        }
+                    }
+                    if ui
+                        .button("All")
+                        .on_hover_text("Replace all matches")
+                        .clicked()
+                        && !self.find_text.is_empty()
+                    {
+                        self.buffer.replace_all(&self.find_text, &self.replace_text);
+                        self.find_current = 0;
+                    }
+                });
             });
-        });
+        if close || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.show_find_replace = false;
+            ui.ctx().data_mut(|d| d.insert_temp(focus_id, false));
+        }
     }
 
     fn apply_keymap(&mut self) {
@@ -2653,24 +3247,6 @@ impl OcelotApp {
 
     /// Renders the integrated terminal panel at the bottom.
     /// Render the terminal panel backed by a real shell on a pty.
-    fn render_terminal(&mut self, ui: &mut egui::Ui) {
-        egui::TopBottomPanel::bottom("terminal_panel")
-            .resizable(true)
-            .default_height(220.0)
-            .show_inside(ui, |ui| {
-                if self.terminal.is_open() {
-                    self.terminal.ui(ui);
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.label("Terminal closed.");
-                        if ui.button("Open").clicked() {
-                            self.terminal.set_open(true, 80, 24);
-                        }
-                    });
-                }
-            });
-    }
-
     /// Apply the persisted `show_terminal` setting to the live panel.
     ///
     /// The panel owns the shell process, so opening it starts one and closing it reaps one;
@@ -4055,11 +4631,11 @@ impl OcelotApp {
         ui.horizontal(|ui| {
             ui.add_space(indent);
             let icon = match symbol.kind {
-                1 => "📦",
-                2 => "🛠️",
-                3 => "📁",
-                4 => "📄",
-                _ => "🔹",
+                1 => icons::PANEL_LEFT,
+                2 => icons::TERMINAL,
+                3 => icons::FOLDER,
+                4 => icons::FILE,
+                _ => icons::INFO,
             };
             let label = match &symbol.detail {
                 Some(detail) if !detail.is_empty() => {
@@ -4112,15 +4688,68 @@ impl OcelotApp {
         egui::Id::new("editor_text_edit")
     }
 
+    /// The status strip, painted the way VS Code paints it: one flat accent-coloured bar with
+    /// light items — problems and branch at the left, position and file facts at the right.
     fn render_status_bar(&mut self, ui: &mut egui::Ui) {
+        let accent = ui.visuals().selection.bg_fill;
+        ui.painter().rect_filled(ui.min_rect(), 0.0, accent);
+        let bright = egui::Color32::WHITE;
         ui.horizontal(|ui| {
-            ui.label(&self.status);
+            let problems = ui.label(
+                egui::RichText::new(format!(
+                    "{} {}",
+                    icons::ALERT_TRIANGLE,
+                    self.problems.len()
+                ))
+                .color(bright),
+            );
+            let problems = problems.on_hover_text(
+                "This table contains the problems detected in the workspace. Click to open the Problems panel.",
+            );
+            if problems.clicked() {
+                self.show_panel = true;
+                self.panel_tab = PanelTab::Problems;
+            }
+            let branch = self
+                .scm_panel
+                .as_ref()
+                .map(|s| s.current_branch.clone())
+                .unwrap_or_default();
+            if !branch.is_empty() {
+                let b = ui.label(
+                    egui::RichText::new(format!("{} {branch}", icons::GIT_BRANCH)).color(bright),
+                );
+                let b = b.on_hover_text("Source Control");
+                if b.clicked() {
+                    self.apply_action(Action::Command("workbench.view.scm".to_string()));
+                }
+            }
+            if self.input_mode == InputMode::Normal {
+                ui.label(egui::RichText::new("NORMAL").color(bright));
+            }
+            // The last thing the status bar said, dimmer than the actionable items.
+            ui.label(
+                egui::RichText::new(&self.status).color(
+                    egui::Color32::from_white_alpha(190),
+                ),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let branch = self
-                    .scm_panel
-                    .as_ref()
-                    .map(|s| s.current_branch.as_str())
-                    .unwrap_or("no repo");
+                // right_to_left places the first item at the far right, so the list below is
+                // written in the reverse of the order it should read on screen.
+                if let Some(release) = &self.update_available {
+                    let u = ui.label(
+                        egui::RichText::new(format!(
+                            "{} Update {}",
+                            icons::DOWNLOAD,
+                            release.version
+                        ))
+                        .color(bright),
+                    );
+                    let u = u.on_hover_text("Click to open the download page");
+                    if u.clicked() {
+                        self.notify(format!("Update available: {}", release.version));
+                    }
+                }
                 let active_path = self
                     .open_files
                     .get(self.panes[self.active_pane].tab_index)
@@ -4134,61 +4763,65 @@ impl OcelotApp {
                             .and_then(|p| p.extension())
                             .and_then(|e| e.to_str())
                     })
-                    .unwrap_or("txt");
-                let mut right = format!(
-                    "{} | {} | {} lines | {} | {:?}",
-                    branch,
-                    lang,
-                    self.buffer.len_lines(),
-                    self.settings.theme,
-                    self.input_mode
+                    .unwrap_or("Plain Text");
+                ui.label(egui::RichText::new(lang).color(bright));
+                ui.label(egui::RichText::new("LF").color(bright));
+                ui.label(egui::RichText::new("UTF-8").color(bright));
+                ui.label(
+                    egui::RichText::new(format!("Spaces: {}", self.settings.tab_size)).color(bright),
                 );
-                if let Some(release) = &self.update_available {
-                    right.push_str(&format!(" | update {}", release.version));
-                }
-                ui.label(right);
+                let (line, column) = self
+                    .cursors
+                    .cursors()
+                    .first()
+                    .map(|c| (c.pos.line, c.pos.column))
+                    .unwrap_or((0, 0));
+                ui.label(
+                    egui::RichText::new(format!("Ln {}, Col {}", line + 1, column + 1))
+                        .color(bright),
+                );
             });
         });
     }
 
     fn render_activity_bar(&mut self, ui: &mut egui::Ui) {
         // VS Code's activity bar is a narrow strip of large icons with a tooltip, and the active one
-        // carries an accent stripe down its left edge. The glyphs come from the bundled font, so this
-        // needs no icon font or binary asset; the order matches VS Code's (Extensions last).
+        // carries an accent stripe down its left edge. The glyphs come from the bundled Lucide font
+        // loaded by `shell::install_icon_font`; the order matches VS Code's (Extensions last).
         let buttons = [
             (
-                "\u{1F5C0}",
+                icons::FOLDER,
                 "Explorer",
                 "workbench.view.explorer",
                 SidebarView::Explorer,
             ),
             (
-                "\u{1F50D}",
+                icons::SEARCH,
                 "Search",
                 "workbench.view.search",
                 SidebarView::Search,
             ),
             (
-                "\u{2387}",
+                icons::GIT_BRANCH,
                 "Source Control",
                 "workbench.view.scm",
                 SidebarView::Scm,
             ),
             (
-                "\u{25B6}",
+                icons::PLAY,
                 "Run and Debug",
                 "workbench.view.debug",
                 SidebarView::Debug,
             ),
             (
-                "\u{229E}",
+                icons::BLOCKS,
                 "Extensions",
                 "workbench.view.extensions",
                 SidebarView::Extensions,
             ),
         ];
         let accent = ui.visuals().selection.bg_fill;
-        ui.vertical_centered(|ui| {
+        ui.vertical(|ui| {
             ui.add_space(4.0);
             for (icon, tip, cmd, view) in buttons {
                 let active = self.sidebar_view == Some(view);
@@ -4221,6 +4854,49 @@ impl OcelotApp {
                 }
                 response.on_hover_text(tip);
             }
+            // The manage gear sits at the bottom of the strip in VS Code, away from the views.
+            ui.add_space(ui.available_height().max(0.0));
+            ui.menu_button(icons::SETTINGS.to_string(), |ui| {
+                if ui.button("Command Palette…").clicked() {
+                    self.show_command_palette = true;
+                    self.command_palette_filter.clear();
+                    self.command_palette_selection = 0;
+                    ui.close_menu();
+                }
+                if ui.button("Settings").clicked() {
+                    self.show_settings = true;
+                    ui.close_menu();
+                }
+                if ui.button("Keyboard Shortcuts").clicked() {
+                    self.show_keybindings = true;
+                    ui.close_menu();
+                }
+                ui.menu_button("Themes", |ui| {
+                    let mut theme_ids: Vec<String> =
+                        self.theme_registry.ids().into_iter().cloned().collect();
+                    for theme in &self.contributed_themes {
+                        if !theme_ids.contains(&theme.id) {
+                            theme_ids.push(theme.id.clone());
+                        }
+                    }
+                    theme_ids.sort();
+                    for id in &theme_ids {
+                        let selected = self.settings.theme == *id;
+                        if ui
+                            .selectable_label(selected, format!("Theme: {id}"))
+                            .clicked()
+                        {
+                            self.settings.theme = id.clone();
+                            self.apply_theme(ui.ctx());
+                            ui.close_menu();
+                        }
+                    }
+                });
+                if ui.button("Check for Updates").clicked() {
+                    self.check_for_updates();
+                    ui.close_menu();
+                }
+            });
         });
     }
 
@@ -4264,17 +4940,144 @@ impl OcelotApp {
         let mut close = false;
         egui::TopBottomPanel::top("sidebar_header").show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading(title);
+                // VS Code sets the viewlet title in small caps; the plain heading reads as a
+                // dialog title, not a workbench view.
+                ui.label(
+                    egui::RichText::new(title.to_uppercase())
+                        .size(11.0)
+                        .strong()
+                        .color(ui.visuals().widgets.inactive.fg_stroke.color),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // right_to_left places the first item furthest right, so the actions are
+                    // listed in the reverse of their on-screen order.
                     if ui
-                        .small_button("×")
+                        .small_button(icons::X.to_string())
                         .on_hover_text("Close (Escape)")
                         .clicked()
                     {
                         close = true;
                     }
+                    match view {
+                        SidebarView::Explorer => {
+                            if ui
+                                .small_button(icons::REFRESH.to_string())
+                                .on_hover_text("Refresh Explorer")
+                                .clicked()
+                            {
+                                if let Some(root) = self.workspace_root.clone() {
+                                    self.tree_panel.open(root);
+                                }
+                            }
+                            if ui
+                                .small_button(icons::FOLDER_PLUS.to_string())
+                                .on_hover_text("New Folder…")
+                                .clicked()
+                            {
+                                self.new_entry = Some(NewEntry::Folder);
+                                self.new_entry_name.clear();
+                            }
+                            if ui
+                                .small_button(icons::FILE_PLUS.to_string())
+                                .on_hover_text("New File…")
+                                .clicked()
+                            {
+                                self.new_entry = Some(NewEntry::File);
+                                self.new_entry_name.clear();
+                            }
+                        }
+                        SidebarView::Search => {
+                            if ui
+                                .small_button(icons::REFRESH.to_string())
+                                .on_hover_text("Search Again")
+                                .clicked()
+                            {
+                                self.start_global_search();
+                            }
+                        }
+                        SidebarView::Scm => {
+                            if ui
+                                .small_button(icons::REFRESH.to_string())
+                                .on_hover_text("Refresh Source Control")
+                                .clicked()
+                            {
+                                self.apply_action(Action::Command(
+                                    "ocelot.action.refreshScm".to_string(),
+                                ));
+                            }
+                        }
+                        SidebarView::Debug => {
+                            if ui
+                                .small_button(icons::PLAY.to_string())
+                                .on_hover_text("Start Debugging (F5)")
+                                .clicked()
+                            {
+                                self.apply_action(Action::Command(
+                                    "workbench.action.debug.start".to_string(),
+                                ));
+                            }
+                        }
+                        SidebarView::Extensions => {
+                            if ui
+                                .small_button(icons::REFRESH.to_string())
+                                .on_hover_text("Refresh Marketplace")
+                                .clicked()
+                            {
+                                self.search_marketplace();
+                            }
+                        }
+                    }
                 });
             });
+            // The inline name box the Explorer grows for a new file or folder; Enter (or
+            // losing focus with a name typed) creates it under the workspace root.
+            if view == SidebarView::Explorer && self.new_entry.is_some() {
+                ui.horizontal(|ui| {
+                    let kind = self.new_entry.unwrap_or(NewEntry::File);
+                    let glyph = match kind {
+                        NewEntry::File => icons::FILE_PLUS,
+                        NewEntry::Folder => icons::FOLDER_PLUS,
+                    };
+                    ui.label(glyph.to_string());
+                    let response = ui.text_edit_singleline(&mut self.new_entry_name);
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if enter || (response.lost_focus() && !self.new_entry_name.trim().is_empty()) {
+                        let name = self.new_entry_name.trim().to_string();
+                        match self.workspace_root.clone() {
+                            None => {
+                                self.status = "Open a folder first".to_string();
+                                self.new_entry = None;
+                            }
+                            Some(_) if name.is_empty() => {
+                                self.new_entry = None;
+                            }
+                            Some(root) => {
+                                let target = root.join(&name);
+                                let result = match kind {
+                                    NewEntry::File => std::fs::write(&target, ""),
+                                    NewEntry::Folder => std::fs::create_dir_all(&target),
+                                };
+                                match result {
+                                    Ok(()) => {
+                                        self.new_entry = None;
+                                        self.new_entry_name.clear();
+                                        self.tree_panel.open(root);
+                                        self.status = format!("Created {}", target.display());
+                                        if kind == NewEntry::File {
+                                            self.load_file(&target);
+                                        }
+                                    }
+                                    Err(e) => self.status = format!("Failed to create: {e}"),
+                                }
+                            }
+                        }
+                    }
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        self.new_entry = None;
+                        self.new_entry_name.clear();
+                    }
+                });
+            }
         });
         if close {
             self.close_sidebar();
@@ -4290,24 +5093,40 @@ impl OcelotApp {
     }
 
     fn render_breadcrumbs(&mut self, ui: &mut egui::Ui) {
-        if let Some(path) = &self.file_path {
-            let mut parts: Vec<&str> = path
-                .components()
-                .filter_map(|c| c.as_os_str().to_str())
-                .collect();
-            if parts.len() > 4 {
-                parts = parts.split_off(parts.len() - 4);
-                parts.insert(0, "...");
-            }
-            ui.horizontal(|ui| {
-                for (i, part) in parts.iter().enumerate() {
-                    if i > 0 {
-                        ui.label(">");
-                    }
-                    ui.label(*part);
-                }
-            });
+        let Some(path) = &self.file_path else {
+            return;
+        };
+        let dim = ui.visuals().widgets.inactive.fg_stroke.color;
+        let mut parts: Vec<String> = path
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .map(|s| s.to_string())
+            .collect();
+        if parts.len() > 4 {
+            parts = parts.split_off(parts.len() - 4);
+            parts.insert(0, "…".to_string());
         }
+        ui.horizontal(|ui| {
+            for (i, part) in parts.iter().enumerate() {
+                if i > 0 {
+                    ui.label(
+                        egui::RichText::new(icons::CHEVRON_RIGHT.to_string())
+                            .color(dim)
+                            .size(11.0),
+                    );
+                }
+                // The last segment is the file itself and leads with its type icon.
+                if i + 1 == parts.len() {
+                    ui.label(
+                        egui::RichText::new(format!("{} {part}", icons::for_path(path)))
+                            .color(dim)
+                            .size(12.0),
+                    );
+                } else {
+                    ui.label(egui::RichText::new(part).color(dim).size(12.0));
+                }
+            }
+        });
     }
 
     fn render_pane_with_minimap(&mut self, ui: &mut egui::Ui, pane_index: usize) {

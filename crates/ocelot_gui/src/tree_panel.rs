@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use eframe::egui;
 use ocelot_core::{WorkspaceEntry, WorkspaceTree};
 
+use crate::icons;
+
 /// Render the project tree as a left sidebar panel.
 pub struct TreePanel {
     pub tree: WorkspaceTree,
@@ -64,7 +66,9 @@ fn render_entry(
             None
         }
         WorkspaceEntry::File { name, path } => {
-            let label = ui.selectable_label(false, format!("📄 {name}"));
+            // The glyph comes from the Lucide font; the name stays in the label so hover text
+            // and accessibility read the plain file name.
+            let label = ui.selectable_label(false, format!("{} {name}", icons::for_path(path)));
             if label.clicked() {
                 return Some(path.clone());
             }
@@ -85,7 +89,14 @@ fn render_entry(
             let is_open_now = state.is_open();
             let response = state
                 .show_header(ui, |ui| {
-                    let label = ui.selectable_label(false, format!("📁 {name}"));
+                    // A directory that is open gets the open-folder glyph; the collapsing header
+                    // itself draws the chevron, so none is added here.
+                    let folder = if is_open_now {
+                        icons::FOLDER_OPEN
+                    } else {
+                        icons::FOLDER
+                    };
+                    let label = ui.selectable_label(false, format!("{folder} {name}"));
                     if label.double_clicked() {
                         tree.root_entry().toggle();
                     }

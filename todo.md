@@ -1,6 +1,17 @@
 # todo — Ocelot planning and build tracker
 
-<!-- where we left off: bash(cd /mnt/storage/code/Public/Applications/ocelot && git add c) — pass, clippy clean. Committing this last chrome piece and closing the todo. -->
+<!-- where we left off: bash(echo "=== valid grim outputs ==="; timeout 10 grim -t png - ) — bash(cd /tmp timeout grim -o wayland-1 /tmp/ocelot-window.p) `xdotool`/`xwininfo` aren't installed, but `grim` (Wayland) and `import` (X11) are. The ap -->
+                1) — Now the outline tree icons, which still use emoji: -->
+                ) [untranslated prose removed — this note is written in English] -->
+                        ) — Now the editor tabs the label is drawn by hand via `layout_no_wrap`, so the glyph leads -->
+import js) [untranslated prose removed — this note is written in English] -->
+import js) [untranslated prose removed — this note is written in English] -->
+import js) [untranslated prose removed — this note is written in English] -->
+import js) [untranslated prose removed — this note is written in English] -->
+import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash(cd /tmp/lucide-static/package ls cat package.json he) bash(cd /tmp rm -rf lucide-static timeout npm pack luci) bash(cd /tmp timeout -->
+                Ok(Box::new({
+  ) — Now wire the call into startup, before the first frame. -->
+    );) — bash(cd /mnt/storage/code/Public/Applications/ocelot grep -n bash(cd /mnt/storage/code/Public/Applications/ocelot find ~/.c) bash(cd /mnt/storage/code/Public/Applications/ocelot grep -rn -->
  ) — bash(cd /mnt/storage/code/Public/Applications/ocelot grep -n Clean. Now the activity bar text labels are the other obvious non-VS-Code tell. Without -->
   /** What t) [untranslated prose removed — this note is written in English] -->
   Attachment,
@@ -299,3 +310,35 @@
 - [x] Ocelot VS Code chrome: theme now paints widget states (was panel_fill only); activity bar is icons with the active-view accent stripe, not text labels. Commit cdd9b43.
 - [x] Ocelot VS Code chrome: editor tabs now drawn as tabs (lighter active fill + accent top border). Commit 68f1260.
 - [ ] Ocelot VS Code chrome, remaining: a title bar, and an icon font for the activity bar. Both need a decision from you (see the reply).
+- [x] I would bprfer to use difference default icons like makye the material icons or…
+- [ ] Prepare the briefing for this request:
+
+- [x] 1. Vendor the Lucide icon font asset
+- [x] 2. Load the Lucide font in egui FontDefinitions
+- [x] 3. Add an icon-name to glyph lookup module
+- [x] 4. Use icons in the activity bar
+- [x] 5. Use per-file-type icons in the explorer and editor tabs
+- [x] 6. Add third-party notices and About entry
+- [x] 7. Final gate: fmt, clippy, full test suite
+- [x] That did not work: the check `test -s ocelot_gui/assets/fonts/Lucide.ttf && tes…
+- [~] ....... .....ok so get to work
+
+## Ocelot: website download fix + VS Code workbench overhaul
+
+- [x] Website: the deployed download buttons pointed at GitLab under the wrong owner
+      (`JKagiDesigns-LLC`), so every click ended at the sign-in page (403). The project's
+      GitLab path is `jkagidesigns1/public/applications/ocelot` and only the Linux artifact
+      exists there. Switched the site to the GitHub `continuous` release (all four platforms,
+      rebuilt on every push to main), corrected the casing to `JKagiDesigns-LLC/Ocelot`,
+      deployed to Hostinger, and verified all four URLs return 200 with real payloads.
+- [x] GUI: VS Code workbench overhaul — File/Edit/View/Go/Run/Terminal/AI/Help menu bar;
+      blue status bar (problems, branch, Ln/Col, encoding, EOL, language); Lucide activity bar
+      with a manage gear; viewlet headers with per-view actions and an inline new file/folder
+      box; welcome/start page with recents; bottom dock (Problems/Output/Debug Console/
+      Terminal/Ports); keyboard-navigable quick-pick command palette; floating find/replace
+      widget; breadcrumbs under the tab strip; About window; window title follows the open
+      file; `ocelot_editor <path>` opens a folder or file at startup.
+- [x] icons.rs: added Lucide glyphs verified against the vendored TTF cmap (blocks, refresh,
+      more, file-plus, folder-plus, fold, panel-bottom, book-open, chevron-up).
+- [x] Removed the stray duplicate `ocelot_gui/` directory at the repository root.
+- [x] Gates: fmt, clippy -D warnings and the full test suite are green; committed and pushed.

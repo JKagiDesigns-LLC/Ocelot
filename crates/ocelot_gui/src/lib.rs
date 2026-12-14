@@ -2,6 +2,7 @@
 
 pub mod ai_worker;
 pub mod app;
+pub mod icons;
 pub mod lsp_worker;
 pub mod pty_worker;
 pub mod scm_panel;

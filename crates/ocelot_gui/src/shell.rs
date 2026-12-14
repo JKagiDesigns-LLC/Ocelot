@@ -7,6 +7,32 @@ use eframe::egui;
 
 use crate::app::OcelotApp;
 
+/// The Lucide icon font, vendored under `ocelot_gui/assets/fonts`.
+const LUCIDE_FONT: &[u8] = include_bytes!("../assets/fonts/Lucide.ttf");
+
+/// Register the bundled Lucide icon font with `ctx`.
+///
+/// The icon family is appended *after* egui's own fonts in every family the UI draws text
+/// with. A glyph egui cannot find — Lucide lives in the private use area — then falls
+/// through to Lucide, while ordinary text keeps rendering with egui's default font at its
+/// existing size and style.
+pub fn install_icon_font(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "lucide".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(LUCIDE_FONT)),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        // `FontDefinitions::default()` defines both families, so neither lookup can fail.
+        let list = fonts
+            .families
+            .get_mut(&family)
+            .expect("egui's default FontDefinitions defines Proportional and Monospace");
+        list.push("lucide".to_owned());
+    }
+    ctx.set_fonts(fonts);
+}
+
 /// Top-level shell: owns an [`OcelotApp`] and implements [`eframe::App`].
 pub struct Shell {
     app: OcelotApp,
@@ -33,6 +59,7 @@ impl Shell {
                 Ok(Box::new({
                     let ctx = cc.egui_ctx.clone();
                     let mut app = self.app;
+                    install_icon_font(&ctx);
                     app.apply_theme(&ctx);
                     app
                 }))
