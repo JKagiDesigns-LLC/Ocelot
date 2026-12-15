@@ -49,12 +49,29 @@ jobs:
       # ssh2 -> libssh2-sys -> openssl-sys needs OpenSSL headers and libs; the Ubuntu
       # image ships them, the mac and Windows images do not, so without this step the
       # release build fails on those platforms (observed 2026-12-14 on every run).
-      - name: Install OpenSSL (macOS)
-        if: matrix.os == 'macos-latest'
+      # The mac runners are arm64, where brew's openssl@3 links fine; the x86_64 mac
+      # target cannot link against those arm64-only libs (observed 2026-12-15: ld
+      # symbol(s) not found for architecture x86_64), so that job builds OpenSSL from
+      # source for darwin64-x86_64 instead.
+      - name: Install OpenSSL (macOS arm64)
+        if: matrix.os == 'macos-latest' && matrix.target == 'aarch64-apple-darwin'
         run: brew install openssl@3
-      - name: Point openssl-sys at OpenSSL (macOS)
-        if: matrix.os == 'macos-latest'
+      - name: Point openssl-sys at OpenSSL (macOS arm64)
+        if: matrix.os == 'macos-latest' && matrix.target == 'aarch64-apple-darwin'
         run: echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Build OpenSSL for x86_64 (macOS x64)
+        if: matrix.os == 'macos-latest' && matrix.target == 'x86_64-apple-darwin'
+        run: |
+          set -euo pipefail
+          curl -sSLO https://www.openssl.org/source/openssl-3.5.1.tar.gz
+          curl -sSLo openssl-3.5.1.tar.gz.sha256 https://www.openssl.org/source/openssl-3.5.1.tar.gz.sha256
+          shasum -a 256 -c openssl-3.5.1.tar.gz.sha256
+          tar xzf openssl-3.5.1.tar.gz
+          cd openssl-3.5.1
+          ./Configure darwin64-x86_64-cc --prefix="$HOME/openssl-x64" no-shared no-tests
+          make -j"$(sysctl -n hw.ncpu)"
+          make install_sw
+          echo "OPENSSL_DIR=$HOME/openssl-x64" >> "$GITHUB_ENV"
       - name: Install OpenSSL (Windows)
         if: matrix.os == 'windows-latest'
         run: vcpkg install openssl:x64-windows
