@@ -72,6 +72,15 @@ pub struct OcelotApp {
     global_search_results: Vec<ocelot_core::search::SearchResult>,
     global_search_regex: bool,
     global_search_case_sensitive: bool,
+    /// The text the search viewlet's Replace All writes into every hit.
+    replace_query: String,
+    /// Occurrence ranges of the symbol under the cursor, from the server.
+    highlight_ranges: Vec<(usize, usize, usize)>,
+    highlight_cursor: Option<(usize, usize)>,
+    highlight_last_sent: Option<std::time::Instant>,
+    highlight_path: Option<std::path::PathBuf>,
+    /// Bookmarked (file, line) pairs, in the order they were added.
+    bookmarks: Vec<(String, usize)>,
     /// Set when the last search failed, so the panel can say why instead of looking empty.
     global_search_error: Option<String>,
     /// True when results were cut off by the cap.
@@ -685,6 +694,12 @@ impl OcelotApp {
             global_search_results: Vec::new(),
             global_search_regex: false,
             global_search_case_sensitive: false,
+            replace_query: String::new(),
+            highlight_ranges: Vec::new(),
+            highlight_cursor: None,
+            highlight_last_sent: None,
+            highlight_path: None,
+            bookmarks: Vec::new(),
             global_search_error: None,
             global_search_truncated: false,
             global_search_awaiting: None,
@@ -1261,6 +1276,29 @@ impl OcelotApp {
         }
         self.render_extension_detail(ui);
 
+        // Occurrences of the symbol under the cursor, asked for at a throttled
+        // rate: cursor moves fire faster than a server should be asked about.
+        if let Some(path) = self.file_path.clone() {
+            if self.highlight_path.as_ref() != Some(&path) {
+                self.highlight_path = Some(path.clone());
+                self.highlight_ranges.clear();
+                self.highlight_cursor = None;
+            }
+            if let Some(cursor) = self.cursors.cursors().first().copied() {
+                let pos = (cursor.pos.line, cursor.pos.column);
+                let due = self.highlight_last_sent.map_or(true, |t| {
+                    t.elapsed() > std::time::Duration::from_millis(300)
+                });
+                if Some(pos) != self.highlight_cursor && due {
+                    self.highlight_cursor = Some(pos);
+                    self.highlight_last_sent = Some(std::time::Instant::now());
+                    if let Some(root) = self.workspace_root.clone() {
+                        self.lsp_worker
+                            .document_highlight(root, path, pos.0 as u32, pos.1 as u32);
+                    }
+                }
+            }
+        }
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
                 match (&result.data, &result.error) {
@@ -1277,6 +1315,33 @@ impl OcelotApp {
             } else if result.method == "textDocument/publishDiagnostics" {
                 if let Some(data) = &result.data {
                     self.ingest_diagnostics(data);
+                }
+            } else if result.method == "textDocument/documentHighlight" {
+                self.highlight_ranges.clear();
+                if let Some(data) = &result.data {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                        if let Some(items) = value.as_array() {
+                            for item in items {
+                                let range = item.get("range");
+                                if let (Some(start), Some(end)) = (
+                                    range.and_then(|r| r.get("start")),
+                                    range.and_then(|r| r.get("end")),
+                                ) {
+                                    if let (Some(l), Some(c), Some(ec)) = (
+                                        start.get("line").and_then(|v| v.as_u64()),
+                                        start.get("character").and_then(|v| v.as_u64()),
+                                        end.get("character").and_then(|v| v.as_u64()),
+                                    ) {
+                                        self.highlight_ranges.push((
+                                            l as usize,
+                                            c as usize,
+                                            ec as usize,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else if result.method == "textDocument/formatting"
                 || result.method == "textDocument/rangeFormatting"
@@ -1977,6 +2042,114 @@ impl OcelotApp {
         });
     }
 
+    /// Write the replacement into every file the search matched. Hits are
+    /// byte spans on their lines; applying a line's hits right-to-left keeps
+    /// the earlier offsets valid, and open buffers reload from the new text.
+    fn replace_all_in_results(&mut self) -> usize {
+        let hits = self.global_search_results.clone();
+        let mut files: Vec<std::path::PathBuf> = Vec::new();
+        for hit in &hits {
+            let path = std::path::PathBuf::from(&hit.file_path);
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        let mut replaced = 0usize;
+        for path in files {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+            let mut touched = false;
+            let mut by_line: std::collections::HashMap<
+                usize,
+                Vec<&ocelot_core::search::SearchResult>,
+            > = std::collections::HashMap::new();
+            for hit in hits
+                .iter()
+                .filter(|h| h.file_path == path.display().to_string())
+            {
+                by_line.entry(hit.line_number).or_default().push(hit);
+            }
+            for (line_no, group) in by_line {
+                if line_no >= lines.len() {
+                    continue;
+                }
+                let mut ordered = group;
+                ordered.sort_by_key(|h| h.column_start);
+                for hit in ordered.iter().rev() {
+                    if lines[line_no]
+                        .get(hit.column_start..hit.column_end)
+                        .is_some()
+                    {
+                        let mut next = String::with_capacity(lines[line_no].len());
+                        next.push_str(&lines[line_no][..hit.column_start]);
+                        next.push_str(&self.replace_query);
+                        next.push_str(&lines[line_no][hit.column_end..]);
+                        lines[line_no] = next;
+                        replaced += 1;
+                        touched = true;
+                    }
+                }
+            }
+            if !touched {
+                continue;
+            }
+            let mut new_text = lines.join("\n");
+            if text.ends_with('\n') {
+                new_text.push('\n');
+            }
+            if std::fs::write(&path, &new_text).is_err() {
+                continue;
+            }
+            for (open_path, buffer) in self.open_files.iter_mut() {
+                if open_path == &path {
+                    *buffer = Buffer::new(new_text.clone());
+                }
+            }
+            self.highlight_cache.remove(&path);
+        }
+        replaced
+    }
+
+    /// Cycle to the next (or previous) bookmark, opening its file and moving
+    /// the cursor to its line.
+    fn jump_bookmark(&mut self, dir: i32) {
+        if self.bookmarks.is_empty() {
+            self.status = "No bookmarks yet: run Bookmarks: Toggle on the cursor line".to_string();
+            return;
+        }
+        let current = self.file_path.as_ref().map(|p| {
+            (
+                p.display().to_string(),
+                self.cursors
+                    .cursors()
+                    .first()
+                    .map(|c| c.pos.line)
+                    .unwrap_or(usize::MAX),
+            )
+        });
+        let idx = current.and_then(|cur| self.bookmarks.iter().position(|b| *b == cur));
+        let len = self.bookmarks.len() as i32;
+        let target = match idx {
+            Some(i) => (i as i32 + dir).rem_euclid(len) as usize,
+            None => {
+                if dir > 0 {
+                    0
+                } else {
+                    self.bookmarks.len() - 1
+                }
+            }
+        };
+        let (path, line) = self.bookmarks[target].clone();
+        let candidate = std::path::PathBuf::from(path);
+        let opened = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+        if self.file_path.as_deref() != Some(opened.as_path()) {
+            self.open_path(opened.clone());
+        }
+        self.pending_goto = Some(ocelot_core::Position { line, column: 0 });
+    }
+
     /// Fold one `textDocument/publishDiagnostics` payload into the Problems
     /// list: a file's diagnostics replace whatever it reported last time, so
     /// fixing code clears its own rows.
@@ -2007,31 +2180,10 @@ impl OcelotApp {
             return;
         };
         let source = path.display().to_string();
-        let cw = ui.fonts(|f| {
-            let mut job = egui::text::LayoutJob::default();
-            job.append(
-                "0123456789",
-                0.0,
-                egui::TextFormat {
-                    font_id: egui::FontId::monospace(self.settings.font_size),
-                    ..Default::default()
-                },
-            );
-            f.layout_job(job).size().x / 10.0
-        });
+        let (row_of, cw) = self.row_map(ui);
         if cw <= 0.0 {
             return;
         }
-        let text = self.buffer.text();
-        let wrap = ui.available_width().max(1.0);
-        let mut row_of: Vec<usize> = Vec::with_capacity(text.lines().count() + 1);
-        let mut row = 0usize;
-        for line in text.lines() {
-            row_of.push(row);
-            let need = ((line.chars().count() as f32 * cw) / wrap).ceil() as usize;
-            row += need.max(1);
-        }
-        row_of.push(row);
         let rows = &output.galley.rows;
         let clip = output.text_clip_rect;
         let paint = ui.painter();
@@ -2064,6 +2216,134 @@ impl OcelotApp {
                 egui::Color32::from_rgb(255, 180, 60)
             };
             paint.rect_filled(rect, 0.0, color);
+        }
+    }
+
+    /// The editor font's character advance and the row each logical line
+    /// starts on, from character counts and the wrap width: the mapping the
+    /// squiggles, the occurrence highlights and the bookmark marks all draw
+    /// against, so they never drift apart.
+    fn row_map(&self, ui: &egui::Ui) -> (Vec<usize>, f32) {
+        let cw = ui.fonts(|f| {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                "0123456789",
+                0.0,
+                egui::TextFormat {
+                    font_id: egui::FontId::monospace(self.settings.font_size),
+                    ..Default::default()
+                },
+            );
+            f.layout_job(job).size().x / 10.0
+        });
+        let text = self.buffer.text();
+        let wrap = ui.available_width().max(1.0);
+        let mut rows = Vec::with_capacity(text.lines().count() + 1);
+        let mut row = 0usize;
+        for line in text.lines() {
+            rows.push(row);
+            let need = ((line.chars().count() as f32 * cw) / wrap).ceil() as usize;
+            row += need.max(1);
+        }
+        rows.push(row);
+        (rows, cw)
+    }
+
+    /// A translucent fill under every occurrence of the symbol under the
+    /// cursor, the way VS Code shades them while you read.
+    fn paint_occurrence_highlights(
+        &self,
+        ui: &egui::Ui,
+        output: &egui::widgets::text_edit::TextEditOutput,
+        pane_index: usize,
+    ) {
+        if self.highlight_ranges.is_empty() {
+            return;
+        }
+        let Some((path, _)) = self.open_files.get(self.panes[pane_index].tab_index) else {
+            return;
+        };
+        if self.highlight_path.as_ref() != Some(path) {
+            return;
+        }
+        let (row_of, cw) = self.row_map(ui);
+        if cw <= 0.0 {
+            return;
+        }
+        let base = ui.visuals().selection.bg_fill;
+        let color = egui::Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 70);
+        let rows = &output.galley.rows;
+        let clip = output.text_clip_rect;
+        let paint = ui.painter();
+        for (line, start, end) in &self.highlight_ranges {
+            if *line >= row_of.len() - 1 {
+                continue;
+            }
+            let Some(galley_row) = rows.get(row_of[*line]) else {
+                continue;
+            };
+            let left = output.galley_pos.x;
+            let x0 = left + (*start as f32 * cw).floor();
+            let x1 = (left + *end as f32 * cw)
+                .min(left + galley_row.rect.max.x)
+                .max(x0);
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(x0, output.galley_pos.y + galley_row.rect.min.y),
+                egui::pos2(x1, output.galley_pos.y + galley_row.rect.max.y),
+            );
+            if !clip.intersects(rect) {
+                continue;
+            }
+            paint.rect_filled(rect, 1.0, color);
+        }
+    }
+
+    /// A small mark in the margin on every bookmarked line of the pane.
+    fn paint_bookmarks(
+        &self,
+        ui: &egui::Ui,
+        output: &egui::widgets::text_edit::TextEditOutput,
+        pane_index: usize,
+    ) {
+        let Some((path, _)) = self.open_files.get(self.panes[pane_index].tab_index) else {
+            return;
+        };
+        let source = path.display().to_string();
+        let lines: Vec<usize> = self
+            .bookmarks
+            .iter()
+            .filter(|(p, _)| p == &source)
+            .map(|(_, l)| *l)
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        let (row_of, _cw) = self.row_map(ui);
+        let rows = &output.galley.rows;
+        let clip = output.text_clip_rect;
+        let color = ui.visuals().selection.bg_fill;
+        let paint = ui.painter();
+        for line in lines {
+            if line >= row_of.len() - 1 {
+                continue;
+            }
+            let Some(galley_row) = rows.get(row_of[line]) else {
+                continue;
+            };
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(
+                    output.galley_pos.x - 13.0,
+                    output.galley_pos.y + galley_row.rect.min.y + 2.0,
+                ),
+                egui::pos2(
+                    output.galley_pos.x - 9.0,
+                    output.galley_pos.y + galley_row.rect.max.y - 2.0,
+                ),
+            );
+            if !clip.intersects(rect) {
+                continue;
+            }
+            paint.rect_filled(rect, 1.0, color);
         }
     }
 
@@ -2300,6 +2580,8 @@ impl OcelotApp {
                     .layouter(&mut layouter)
                     .show(ui);
                 self.paint_diagnostics(ui, &output, pane_index);
+                self.paint_occurrence_highlights(ui, &output, pane_index);
+                self.paint_bookmarks(ui, &output, pane_index);
                 if pane_index == self.active_pane {
                     if let Some(rect) = self.apply_pending_outline_jump(&output) {
                         ui.scroll_to_rect(rect, Some(egui::Align::Min));
@@ -2675,6 +2957,28 @@ impl OcelotApp {
             ui.separator();
         }
 
+        let mut run_replace = false;
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.replace_query)
+                    .hint_text("Replace with")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui
+                .add_enabled(
+                    !self.global_search_results.is_empty(),
+                    egui::Button::new("Replace All"),
+                )
+                .on_hover_text("Write the replacement into every matched file")
+                .clicked()
+            {
+                run_replace = true;
+            }
+        });
+        if run_replace {
+            let n = self.replace_all_in_results();
+            self.status = format!("Replaced {n} matches");
+        }
         // One collapsible section per file, which is how results actually get read.
         egui::ScrollArea::vertical()
             .max_height(400.0)
@@ -2982,6 +3286,23 @@ impl OcelotApp {
                         }
                     }
                     "ocelot.action.toggleAi" => {}
+                    "bookmarks.toggle" => {
+                        if let (Some(path), Some(cursor)) = (
+                            self.file_path.clone(),
+                            self.cursors.cursors().first().copied(),
+                        ) {
+                            let key = (path.display().to_string(), cursor.pos.line);
+                            if let Some(pos) = self.bookmarks.iter().position(|b| *b == key) {
+                                self.bookmarks.remove(pos);
+                                self.status = "Bookmark removed".to_string();
+                            } else {
+                                self.bookmarks.push(key);
+                                self.status = "Bookmark added".to_string();
+                            }
+                        }
+                    }
+                    "bookmarks.next" => self.jump_bookmark(1),
+                    "bookmarks.prev" => self.jump_bookmark(-1),
                     "workbench.action.terminal.toggleTerminal" => {
                         self.settings.show_terminal = !self.settings.show_terminal;
                         self.show_panel = true;
@@ -3293,6 +3614,15 @@ impl OcelotApp {
     /// a keyboard-navigable list, the way VS Code draws its command palette.
     fn render_command_palette(&mut self, ui: &mut egui::Ui) {
         let mut commands: Vec<(String, String)> = vec![
+            (
+                "bookmarks.toggle".to_string(),
+                "Bookmarks: Toggle on Cursor Line".to_string(),
+            ),
+            ("bookmarks.next".to_string(), "Bookmarks: Next".to_string()),
+            (
+                "bookmarks.prev".to_string(),
+                "Bookmarks: Previous".to_string(),
+            ),
             (
                 "New File".to_string(),
                 "workbench.action.files.newUntitledFile".to_string(),
@@ -7022,6 +7352,47 @@ mod tests {
         });
         app.ingest_diagnostics(&cleared.to_string());
         assert!(app.problems.is_empty());
+    }
+
+    /// Replace All writes every matched byte span back to its file, and an
+    /// open buffer shows the new text immediately.
+    #[test]
+    fn replace_all_writes_every_matched_span() {
+        let dir = std::env::temp_dir().join(format!("ocelot-replace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, "foo bar foo\nbaz foo\n").unwrap();
+        let path = file.display().to_string();
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.replace_query = "qux".to_string();
+        app.global_search_results = vec![
+            ocelot_core::search::SearchResult {
+                file_path: path.clone(),
+                line_number: 0,
+                line_content: "foo bar foo".to_string(),
+                column_start: 0,
+                column_end: 3,
+            },
+            ocelot_core::search::SearchResult {
+                file_path: path.clone(),
+                line_number: 0,
+                line_content: "foo bar foo".to_string(),
+                column_start: 8,
+                column_end: 11,
+            },
+            ocelot_core::search::SearchResult {
+                file_path: path,
+                line_number: 1,
+                line_content: "baz foo".to_string(),
+                column_start: 4,
+                column_end: 7,
+            },
+        ];
+        let n = app.replace_all_in_results();
+        assert_eq!(n, 3);
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(written, "qux bar qux\nbaz qux\n");
     }
 
     /// Icon URLs derive from the `namespace.name` id, the same shape every

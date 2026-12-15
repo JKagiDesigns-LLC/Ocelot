@@ -62,6 +62,12 @@ enum LspRequest {
         line: u32,
         character: u32,
     },
+    DocumentHighlight {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    },
     DocumentSymbols {
         workspace_root: PathBuf,
         file_path: PathBuf,
@@ -457,6 +463,35 @@ impl LspWorker {
                                         .await;
                                     (method, res)
                                 }
+                                LspRequest::DocumentHighlight {
+                                    workspace_root,
+                                    file_path,
+                                    line,
+                                    character,
+                                } => {
+                                    let method = "textDocument/documentHighlight".to_string();
+                                    let params = serde_json::json!({
+                                        "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                        "position": { "line": line, "character": character }
+                                    });
+                                    let res = match manager
+                                        .get_or_start(&workspace_root, &file_path)
+                                        .await
+                                    {
+                                        Ok(_guard) => {
+                                            manager
+                                                .request(
+                                                    &workspace_root,
+                                                    &file_path,
+                                                    &method,
+                                                    params,
+                                                )
+                                                .await
+                                        }
+                                        Err(e) => Err(e),
+                                    };
+                                    (method, res)
+                                }
                                 LspRequest::CustomRequest {
                                     workspace_root,
                                     file_path,
@@ -655,6 +690,21 @@ impl LspWorker {
         let _ = self.request_tx.send(LspRequest::CodeLens {
             workspace_root,
             file_path,
+        });
+    }
+
+    pub fn document_highlight(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    ) {
+        let _ = self.request_tx.send(LspRequest::DocumentHighlight {
+            workspace_root,
+            file_path,
+            line,
+            character,
         });
     }
 
