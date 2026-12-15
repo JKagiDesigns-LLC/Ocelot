@@ -138,6 +138,10 @@ pub struct OcelotApp {
     task_receiver: Option<std::sync::mpsc::Receiver<TaskOutcome>>,
     /// Last result per test task label, shown in the Testing viewlet.
     test_results: std::collections::HashMap<String, TestResult>,
+    /// The scripted demo sequence running, if any.
+    demo: Option<DemoRun>,
+    /// Phase index already applied by the demo script.
+    demo_step: usize,
     debug_config: String,
     debug_running: bool,
     debug_status: String,
@@ -278,6 +282,15 @@ struct TaskOutcome {
     group: ocelot_core::tasks::TaskGroup,
     /// Wall-clock milliseconds of the run, shown beside each test result.
     elapsed_ms: u128,
+}
+
+/// A scripted UI sequence for screen recordings: the app drives its own
+/// interface on a timer so a recorder can capture real frames without any
+/// input automation. Gated behind `--demo`; never active otherwise.
+#[derive(Clone, Debug)]
+pub struct DemoRun {
+    sequence: String,
+    started: std::time::Instant,
 }
 
 /// The last recorded result of one test task.
@@ -623,6 +636,8 @@ impl OcelotApp {
             task_running: None,
             task_receiver: None,
             test_results: std::collections::HashMap::new(),
+            demo: None,
+            demo_step: usize::MAX,
             debug_config: String::new(),
             debug_running: false,
             debug_status: "No active debug session".to_string(),
@@ -1141,6 +1156,7 @@ impl OcelotApp {
         self.poll_install();
         self.poll_marketplace();
         self.poll_tasks();
+        self.demo_tick();
 
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
@@ -2163,88 +2179,93 @@ impl OcelotApp {
         if self.open_files.is_empty() {
             return;
         }
-        egui::ScrollArea::horizontal().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let mut close_index = None;
-                for (i, (path, _)) in self.open_files.iter().enumerate() {
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("untitled");
-                    let selected = i == self.panes[pane_index].tab_index;
-                    // VS Code's tab: the active one is a lighter fill carrying an accent border
-                    // across its top, and the inactive ones are flat. Drawn by hand because
-                    // selectable_label gives a pill marker, not a tab. The file-type glyph from
-                    // the Lucide font leads the name.
-                    let text = format!("{} {name}", icons::for_path(path));
-                    let file_name = name.to_owned();
-                    let galley = ui.painter().layout_no_wrap(
-                        text.clone(),
-                        egui::FontId::proportional(13.0),
-                        egui::Color32::PLACEHOLDER,
-                    );
-                    let size = egui::vec2(galley.size().x + 20.0, 30.0);
-                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                    let visuals = ui.visuals();
-                    let bg = if selected {
-                        visuals.extreme_bg_color
-                    } else if response.hovered() {
-                        visuals.widgets.hovered.bg_fill
-                    } else {
-                        visuals.widgets.noninteractive.bg_fill
-                    };
-                    ui.painter().rect_filled(rect, 0.0, bg);
-                    if selected {
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 1.0)),
-                            0.0,
-                            visuals.selection.bg_fill,
+        // A horizontal ScrollArea fills the remaining vertical space of a
+        // vertical column unless capped: uncapped it ate the whole pane and
+        // left the editor a few pixels (observed as a two-line editor view).
+        egui::ScrollArea::horizontal()
+            .max_height(34.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let mut close_index = None;
+                    for (i, (path, _)) in self.open_files.iter().enumerate() {
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("untitled");
+                        let selected = i == self.panes[pane_index].tab_index;
+                        // VS Code's tab: the active one is a lighter fill carrying an accent border
+                        // across its top, and the inactive ones are flat. Drawn by hand because
+                        // selectable_label gives a pill marker, not a tab. The file-type glyph from
+                        // the Lucide font leads the name.
+                        let text = format!("{} {name}", icons::for_path(path));
+                        let file_name = name.to_owned();
+                        let galley = ui.painter().layout_no_wrap(
+                            text.clone(),
+                            egui::FontId::proportional(13.0),
+                            egui::Color32::PLACEHOLDER,
                         );
-                    }
-                    ui.painter().text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        text,
-                        egui::FontId::proportional(13.0),
-                        if selected {
-                            egui::Color32::WHITE
+                        let size = egui::vec2(galley.size().x + 20.0, 30.0);
+                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                        let visuals = ui.visuals();
+                        let bg = if selected {
+                            visuals.extreme_bg_color
+                        } else if response.hovered() {
+                            visuals.widgets.hovered.bg_fill
                         } else {
-                            visuals.widgets.inactive.fg_stroke.color
-                        },
-                    );
-                    if response.clicked() {
-                        self.panes[pane_index].tab_index = i;
-                        if pane_index == self.active_pane {
-                            self.buffer = self.open_files[i].1.clone();
+                            visuals.widgets.noninteractive.bg_fill
+                        };
+                        ui.painter().rect_filled(rect, 0.0, bg);
+                        if selected {
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 1.0)),
+                                0.0,
+                                visuals.selection.bg_fill,
+                            );
+                        }
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            text,
+                            egui::FontId::proportional(13.0),
+                            if selected {
+                                egui::Color32::WHITE
+                            } else {
+                                visuals.widgets.inactive.fg_stroke.color
+                            },
+                        );
+                        if response.clicked() {
+                            self.panes[pane_index].tab_index = i;
+                            if pane_index == self.active_pane {
+                                self.buffer = self.open_files[i].1.clone();
+                                self.file_path = Some(path.clone());
+                            }
+                        }
+                        // The label carries the glyph, so the hover text spells the plain name.
+                        response.clone().on_hover_text(file_name);
+                        if ui.small_button("×").clicked() {
+                            close_index = Some(i);
+                        }
+                    }
+                    if let Some(i) = close_index {
+                        self.open_files.remove(i);
+                        for pane in &mut self.panes {
+                            if pane.tab_index > i {
+                                pane.tab_index -= 1;
+                            } else if pane.tab_index == i && !self.open_files.is_empty() {
+                                pane.tab_index = pane.tab_index.min(self.open_files.len() - 1);
+                            }
+                        }
+                        if let Some((path, buffer)) =
+                            self.open_files.get(self.panes[self.active_pane].tab_index)
+                        {
                             self.file_path = Some(path.clone());
+                            self.buffer = buffer.clone();
+                        } else {
+                            self.file_path = None;
                         }
                     }
-                    // The label carries the glyph, so the hover text spells the plain name.
-                    response.clone().on_hover_text(file_name);
-                    if ui.small_button("×").clicked() {
-                        close_index = Some(i);
-                    }
-                }
-                if let Some(i) = close_index {
-                    self.open_files.remove(i);
-                    for pane in &mut self.panes {
-                        if pane.tab_index > i {
-                            pane.tab_index -= 1;
-                        } else if pane.tab_index == i && !self.open_files.is_empty() {
-                            pane.tab_index = pane.tab_index.min(self.open_files.len() - 1);
-                        }
-                    }
-                    if let Some((path, buffer)) =
-                        self.open_files.get(self.panes[self.active_pane].tab_index)
-                    {
-                        self.file_path = Some(path.clone());
-                        self.buffer = buffer.clone();
-                    } else {
-                        self.file_path = None;
-                    }
-                }
+                });
             });
-        });
         ui.separator();
     }
 
@@ -4505,6 +4526,112 @@ impl OcelotApp {
         });
         self.marketplace_receiver = Some(rx);
         self.extension_install_status = "Searching both marketplaces…".to_string();
+    }
+
+    /// Start a scripted demo sequence (screen-recording mode).
+    pub fn start_demo(&mut self, sequence: &str) {
+        self.demo = Some(DemoRun {
+            sequence: sequence.to_string(),
+            started: std::time::Instant::now(),
+        });
+    }
+
+    /// Advance the demo script: one phase every three seconds, each phase a
+    /// state change a recorder can see.
+    fn demo_tick(&mut self) {
+        let Some(run) = &self.demo else {
+            return;
+        };
+        let sequence = run.sequence.clone();
+        let step = run.started.elapsed().as_secs_f32() as usize / 3;
+        // demo_step holds the last phase already run, seeded to usize::MAX so
+        // phase 0 fires on the very first tick.
+        if step != self.demo_step {
+            self.demo_step = step;
+            self.demo_phase(&sequence, step);
+        }
+    }
+
+    /// The state change for one demo phase.
+    fn demo_phase(&mut self, sequence: &str, step: usize) {
+        match sequence {
+            "type" => match step {
+                0 => {
+                    // Open a real file first: with no file open the editor area
+                    // shows the welcome page and typed text would be invisible.
+                    if let Some(root) = self.workspace_root.clone() {
+                        let file = root.join("README.md");
+                        if file.is_file() {
+                            self.load_file(&file);
+                        }
+                    }
+                }
+                1 => self.demo_type_chunk("fn main() {\n"),
+                2 => self.demo_type_chunk("    let editor = Ocelot::new();\n"),
+                3 => self.demo_type_chunk("    editor.open(\"todo.md\");\n"),
+                4 => self.demo_type_chunk("}\n"),
+                _ => {}
+            },
+            "palette" => match step {
+                1 => {
+                    self.show_command_palette = true;
+                    self.command_palette_filter.clear();
+                    self.command_palette_selection = 0;
+                }
+                2 => {
+                    self.command_palette_filter = "task".to_string();
+                    self.command_palette_selection = 0;
+                }
+                3 => {
+                    self.command_palette_filter = "vim".to_string();
+                    self.command_palette_selection = 0;
+                }
+                4 => self.show_command_palette = false,
+                _ => {}
+            },
+            "views" => match step {
+                1 => self.toggle_sidebar(SidebarView::Search),
+                2 => self.toggle_sidebar(SidebarView::Scm),
+                3 => self.toggle_sidebar(SidebarView::Debug),
+                4 => self.toggle_sidebar(SidebarView::Testing),
+                _ => {}
+            },
+            "marketplace" => match step {
+                1 => {
+                    self.toggle_sidebar(SidebarView::Extensions);
+                    self.extension_query = "rust".to_string();
+                    self.search_marketplace();
+                }
+                2 => {
+                    self.extension_query = "prettier".to_string();
+                    self.search_marketplace();
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Type a chunk into the open buffer the way a keyboard would: one edit,
+    /// cursor following, so highlighting and folding stay honest.
+    fn demo_type_chunk(&mut self, chunk: &str) {
+        let mut new_pos = None;
+        self.with_active_buffer_mut(|b| {
+            let len = b.text().len();
+            let at = b.position_of_offset(len);
+            let edit = TextEdit {
+                range: Range { start: at, end: at },
+                new_text: chunk.to_string(),
+            };
+            b.apply_edit(&edit);
+            new_pos = Some(b.position_of_offset(len + chunk.len()));
+        });
+        if let Some(pos) = new_pos {
+            self.cursors = CursorSet::single(pos);
+        }
+        if let Some(path) = self.file_path.clone() {
+            self.request_highlight_for(path, &self.buffer.text());
+        }
     }
 
     /// Discover the workspace's build/test tasks; called whenever the workspace

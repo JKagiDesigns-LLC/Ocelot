@@ -569,3 +569,34 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 - [ ] User-side: the update demo (reopen ocelot; installed a3eb2bb -> feed
       a554b74), a jkd-ops dashboard query over extension.install events, and
       real screen recordings for the carousel whenever a capture path exists.
+
+## Open issue: GUI self-exits ~3s after launch, intermittently (exit 0)
+
+Evidence gathered 2026-12-15:
+- Reproduced on the installed binary (98b648b) and on fresh local builds;
+  exit status 0 with empty stderr, so it is a clean shutdown, not a panic.
+- Intermittent: some runs live 8-16s (the demo recordings), some die at ~2.5-3s.
+- Correlates (not proven causal) with the startup update-check thread being
+  spawned: OCELOT_UPDATE_URL= (no thread) survived; default URL and an
+  instant-fail URL both died at ~3s in repeated trials. The check result
+  (Some/None/Err) does not matter; the thread's existence seems to.
+- Not explained by: poll_update_check body (read, harmless), restart_into_update
+  (only called from the prompt button and the install timer), telemetry (on in
+  surviving runs too), window manager kills (exit would not be 0).
+- Next tooling step: temporary build that logs egui viewport close events and
+  winit events to stderr, to see who requests the close; compare a run with
+  the check thread disabled at the code level, not just by env.
+- Recording workaround for now: scripts/record-demo.sh runs with
+  OCELOT_UPDATE_URL= so clips are stable; product behavior unchanged.
+
+## Follow-ups from the marketplace-icons and recording work
+
+- [ ] IDE-side extension icons: the website listings now lead with each
+      extension's Open VSX icon; the in-IDE Extensions view should do the
+      same. It needs an async icon fetch in the marketplace search worker
+      plus an egui texture pipeline for the bytes (no image crate in the
+      workspace yet), so it is its own change rather than a drive-by.
+- [ ] Screen recordings remain blocked on capture stability: the Wayland
+      path self-exits intermittently (see the open issue above) and the
+      X11/XWayland path captures a black root on this box. Both facts are
+      recorded above; pick one back up once the self-exit is understood.

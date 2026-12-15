@@ -36,12 +36,24 @@ pub fn install_icon_font(ctx: &egui::Context) {
 /// Top-level shell: owns an [`OcelotApp`] and implements [`eframe::App`].
 pub struct Shell {
     app: OcelotApp,
+    /// Whether the window opens fullscreen: the demo recorder captures the
+    /// whole screen, so the app under test should fill it.
+    fullscreen: bool,
 }
 
 impl Shell {
     /// Create a new shell around the given app state.
     pub fn new(app: OcelotApp) -> Self {
-        Self { app }
+        Self {
+            app,
+            fullscreen: false,
+        }
+    }
+
+    /// Open the window fullscreen (used by the screen-recording demo mode).
+    pub fn with_fullscreen(mut self, on: bool) -> Self {
+        self.fullscreen = on;
+        self
     }
 
     /// Run the native event loop.
@@ -58,6 +70,9 @@ impl Shell {
             Box::new(|cc| {
                 Ok(Box::new({
                     let ctx = cc.egui_ctx.clone();
+                    if self.fullscreen {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                    }
                     let mut app = self.app;
                     install_icon_font(&ctx);
                     app.apply_theme(&ctx);

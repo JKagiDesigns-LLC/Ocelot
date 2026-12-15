@@ -9,10 +9,21 @@
 use ocelot_gui::{OcelotApp, Shell};
 
 fn main() -> Result<(), eframe::Error> {
+    #[cfg(unix)]
+    {
+        // Behave like a normal CLI when stdout closes early: piping into
+        // `head` should not panic on a broken pipe.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
+    }
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     let mut self_update = false;
-    for arg in std::env::args().skip(1) {
+    let mut demo: Option<String> = None;
+    let mut iter = std::env::args().skip(1);
+    while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--demo" => demo = iter.next(),
             "--version" | "-V" => {
                 println!("ocelot {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
@@ -45,7 +56,17 @@ fn main() -> Result<(), eframe::Error> {
             app.open_path(path);
         }
     }
-    Shell::new(app).run()
+    let demo_active = demo.is_some();
+    if let Some(sequence) = demo {
+        app.start_demo(&sequence);
+    }
+    let shell = Shell::new(app);
+    let shell = if demo_active {
+        shell.with_fullscreen(true)
+    } else {
+        shell
+    };
+    shell.run()
 }
 
 /// Check for a newer build and, when there is one, download, verify and swap it in.

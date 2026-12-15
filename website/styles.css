@@ -877,6 +877,22 @@ tr:nth-child(even) td {
   margin: 6px 0 2px;
 }
 
+.mp-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.mp-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  flex: none;
+}
+
 .mp-publisher {
   color: var(--text-dim);
   font-size: 12px;

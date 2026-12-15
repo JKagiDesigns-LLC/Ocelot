@@ -2625,6 +2625,7 @@ name = "ocelot_editor"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "libc",
  "ocelot_core",
  "ocelot_gui",
 ]

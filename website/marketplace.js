@@ -58,10 +58,29 @@ function renderExtensions(extensions) {
     const card = document.createElement("div");
     card.className = "card mp-card revealed";
     card.style.setProperty("--mp-accent", categoryColor(ext.category));
+    // VS Code's marketplace leads every listing with the extension's icon;
+    // Open VSX serves it per extension, and the browser follows the redirect
+    // from the `latest` path, so the static catalog needs no version pin.
+    const parts = (ext.id || "").split(".");
+    const iconUrl =
+      parts.length > 1
+        ? `https://open-vsx.org/api/${parts[0]}/${parts.slice(1).join(".")}/latest/file/icon.png`
+        : "";
     card.innerHTML = `
         <span class="mp-installs">${escapeHtml(formatInstalls(ext.installs))}</span>
-        <span class="mp-publisher">${escapeHtml(ext.publisher || "publisher")}</span>
-        <div class="mp-title">${escapeHtml(ext.name || "Untitled")}</div>
+        <div class="mp-head">
+          <img
+            class="mp-icon"
+            src="${iconUrl}"
+            alt=""
+            loading="lazy"
+            onerror="this.remove()"
+          />
+          <div class="mp-head-text">
+            <span class="mp-publisher">${escapeHtml(ext.publisher || "publisher")}</span>
+            <div class="mp-title">${escapeHtml(ext.name || "Untitled")}</div>
+          </div>
+        </div>
         <span class="chip" style="color: ${categoryColor(ext.category)}; background: color-mix(in srgb, ${categoryColor(ext.category)} 14%, transparent); border-color: ${categoryColor(ext.category)}">${escapeHtml(ext.category || "Extension")}</span>
         <span class="chip chip-vscode">VS Code</span>
         <p class="mp-desc">${escapeHtml(ext.description || "")}</p>
