@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::mpsc::{channel, Receiver, Sender};
 
 /// A telemetry event.
 #[derive(Clone, Debug)]
@@ -111,7 +111,7 @@ pub fn install_crash_hook(sender: Sender<TelemetryEvent>) {
             .location()
             .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
             .unwrap_or_else(|| "unknown".to_string());
-        let _ = sender.send(TelemetryEvent {
+        let _ = sender.try_send(TelemetryEvent {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             event_type: "app.crash".to_string(),
             payload: serde_json::json!({
@@ -153,7 +153,7 @@ pub struct TelemetryWorker {
 
 impl TelemetryWorker {
     pub fn new(config: TelemetryConfig) -> Self {
-        let (request_tx, request_rx) = channel::<TelemetryEvent>();
+        let (request_tx, request_rx) = channel::<TelemetryEvent>(256);
         let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
         let rt_handle = runtime.handle().clone();
         // Seed the live gate from the config, and keep the config's endpoint for flushing.
@@ -186,7 +186,7 @@ impl TelemetryWorker {
         if !self.is_active() {
             return;
         }
-        let _ = self.request_tx.send(event);
+        let _ = self.request_tx.try_send(event);
     }
 
     /// A clone of the internal sender, for the crash hook.
@@ -198,7 +198,7 @@ impl TelemetryWorker {
 async fn flush_loop(
     config: TelemetryConfig,
     enabled: Arc<AtomicBool>,
-    rx: Receiver<TelemetryEvent>,
+    mut rx: Receiver<TelemetryEvent>,
 ) {
     // A disabled collector should not accumulate events at all. Returning early drops every
     // send on the floor, which bounds memory: the alternative (buffering forever) grows
@@ -223,16 +223,16 @@ async fn flush_loop(
                     send_batch(&config, &client, &std::mem::take(&mut batch)).await;
                 }
             }
-            event = async { rx.recv() } => {
+            event = rx.recv() => {
                 match event {
-                    Ok(event) => {
+                    Some(event) => {
                         batch.push(event);
                         if batch.len() >= BATCH_SIZE {
                             send_batch(&config, &client, &std::mem::take(&mut batch)).await;
                         }
                     }
                     // Every sender is gone; nothing more can arrive.
-                    Err(_) => break,
+                    None => break,
                 }
             }
         }
@@ -440,6 +440,6 @@ mod tests {
             endpoint: DEFAULT_ENDPOINT.to_string(),
         });
         let tx = worker.sender();
-        assert!(tx.send(crash_event("x", "y")).is_ok());
+        assert!(tx.try_send(crash_event("x", "y")).is_ok());
     }
 }

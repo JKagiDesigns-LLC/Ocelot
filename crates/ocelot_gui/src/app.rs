@@ -96,6 +96,15 @@ pub struct OcelotApp {
     ocelot_catalog: Vec<CatalogEntry>,
     /// Receives the combined search result, off the UI thread.
     marketplace_receiver: Option<std::sync::mpsc::Receiver<MarketplaceSearch>>,
+    /// Icon PNGs fetched after the last search, one message each, off the UI thread.
+    icon_receiver: Option<std::sync::mpsc::Receiver<(String, Vec<u8>)>>,
+    /// Decoded marketplace icons, keyed by extension id.
+    extension_icons: std::collections::HashMap<String, egui::TextureHandle>,
+    /// The extension whose detail window is open, if any.
+    extension_detail: Option<ExtensionDetail>,
+    /// The window title most recently sent to the compositor, so only a change —
+    /// not every frame — crosses the Wayland round trip.
+    last_sent_title: String,
     /// Stable anonymous installer identity, for install telemetry.
     install_id: String,
     extension_install_status: String,
@@ -336,6 +345,22 @@ struct CatalogEntry {
     version: String,
 }
 
+/// The extension detail window's content: everything a listing row showed,
+/// plus the source entry the Install button acts on.
+#[derive(Clone)]
+struct ExtensionDetail {
+    id: String,
+    name: String,
+    publisher: String,
+    version: String,
+    description: String,
+    category: String,
+    installs: u64,
+    origin: &'static str,
+    catalog_entry: Option<CatalogEntry>,
+    vsx_hit: Option<ocelot_extension_host::vsx::VsxResult>,
+}
+
 /// Merge a task's stdout and stderr into output lines, losing no content.
 fn merge_stream_lines(stdout: &[u8], stderr: &[u8]) -> Vec<String> {
     let mut lines = String::from_utf8_lossy(stdout)
@@ -361,6 +386,19 @@ fn fetch_catalog() -> Result<Vec<CatalogEntry>, String> {
         .map_err(|e| e.to_string())?;
     let body = response.text().map_err(|e| e.to_string())?;
     serde_json::from_str(&body).map_err(|e| e.to_string())
+}
+
+/// The Open VSX icon endpoint for a `namespace.name` id. The `latest` path
+/// redirects to the versioned file, so no version needs pinning — the same
+/// trick the website's listing cards use.
+fn icon_url_for_id(id: &str) -> Option<String> {
+    let (namespace, name) = id.split_once('.')?;
+    if namespace.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "https://open-vsx.org/api/{namespace}/{name}/latest/file/icon.png"
+    ))
 }
 
 /// A stable anonymous installer identity: 32 hex characters from the system random
@@ -617,6 +655,10 @@ impl OcelotApp {
             vscode_results: Vec::new(),
             ocelot_catalog: Vec::new(),
             marketplace_receiver: None,
+            icon_receiver: None,
+            extension_icons: Default::default(),
+            extension_detail: None,
+            last_sent_title: String::new(),
             install_id: install_id.clone(),
             extension_install_status: String::new(),
             contributed_commands: Vec::new(),
@@ -1105,8 +1147,14 @@ impl OcelotApp {
             (None, Some(root)) => format!("{} – Ocelot", file_name(root)),
             (None, None) => "Ocelot".to_string(),
         };
-        ui.ctx()
-            .send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // Only a changed title crosses the Wayland round trip. Sending one
+        // every frame was the app's only per-frame window-backend traffic and
+        // the first thing to remove when the compositor hiccups under load.
+        if title != self.last_sent_title {
+            self.last_sent_title.clone_from(&title);
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
         // VIM modes and fired commands own the keyboard: drop the frame's text events
         // here, before any widget claims them, so a VIM command never also types
         // itself into the buffer.
@@ -1155,8 +1203,16 @@ impl OcelotApp {
         self.poll_update_check();
         self.poll_install();
         self.poll_marketplace();
+        self.poll_marketplace_icons(ui.ctx());
         self.poll_tasks();
         self.demo_tick();
+        if self.demo.is_some() {
+            // The demo script advances on wall-clock time, but egui only repaints
+            // on events: a scripted run with no input would never tick. Keep the
+            // loop alive while a sequence is armed.
+            ui.ctx().request_repaint();
+        }
+        self.render_extension_detail(ui);
 
         for result in self.lsp_worker.poll_results() {
             if result.method == "textDocument/documentSymbol" {
@@ -4251,16 +4307,36 @@ impl OcelotApp {
                     let catalog = self.ocelot_catalog.clone();
                     for entry in &catalog {
                         let mut pick = None;
+                        let mut open_detail = None;
+                        let icon = self.extension_icons.get(&entry.id).cloned();
                         ui.horizontal(|ui| {
                             Self::origin_chip(ui, "Ocelot", ui.visuals().selection.bg_fill);
+                            match icon {
+                                Some(texture) => {
+                                    ui.add(
+                                        egui::Image::from_texture(&texture)
+                                            .fit_to_exact_size(egui::vec2(28.0, 28.0)),
+                                    );
+                                }
+                                // Keep the row's width steady while the icon loads.
+                                None => {
+                                    ui.add_space(28.0);
+                                }
+                            }
                             ui.vertical(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} {}",
-                                        entry.name, entry.version
-                                    ))
-                                    .strong(),
+                                let name = ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format!(
+                                            "{} {}",
+                                            entry.name, entry.version
+                                        ))
+                                        .strong(),
+                                    )
+                                    .sense(egui::Sense::click()),
                                 );
+                                if name.clicked() {
+                                    open_detail = Some(entry.clone());
+                                }
                                 ui.label(
                                     egui::RichText::new(format!(
                                         "{} · {} installs",
@@ -4285,6 +4361,9 @@ impl OcelotApp {
                                 .color(dim),
                         );
                         ui.add_space(6.0);
+                        if let Some(entry) = open_detail {
+                            self.open_extension_detail_from_catalog(&entry);
+                        }
                         if let Some(entry) = pick {
                             self.install_from_catalog(&entry);
                         }
@@ -4292,17 +4371,40 @@ impl OcelotApp {
                     let hits = self.vscode_results.clone();
                     for hit in &hits {
                         let mut pick = None;
+                        let mut open_detail = None;
+                        let icon = self.extension_icons.get(&hit.id()).cloned();
                         ui.horizontal(|ui| {
                             Self::origin_chip(
                                 ui,
                                 "VS Code",
                                 egui::Color32::from_rgb(0x00, 0x78, 0xD4),
                             );
+                            match icon {
+                                Some(texture) => {
+                                    ui.add(
+                                        egui::Image::from_texture(&texture)
+                                            .fit_to_exact_size(egui::vec2(28.0, 28.0)),
+                                    );
+                                }
+                                None => {
+                                    ui.add_space(28.0);
+                                }
+                            }
                             ui.vertical(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("{} {}", hit.label(), hit.version))
+                                let name = ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(format!(
+                                            "{} {}",
+                                            hit.label(),
+                                            hit.version
+                                        ))
                                         .strong(),
+                                    )
+                                    .sense(egui::Sense::click()),
                                 );
+                                if name.clicked() {
+                                    open_detail = Some(hit.clone());
+                                }
                                 ui.label(
                                     egui::RichText::new(format!("{} installs", hit.download_count))
                                         .size(11.0)
@@ -4320,6 +4422,9 @@ impl OcelotApp {
                         });
                         ui.label(egui::RichText::new(&hit.description).size(11.0).color(dim));
                         ui.add_space(6.0);
+                        if let Some(hit) = open_detail {
+                            self.open_extension_detail_from_vsix(&hit);
+                        }
                         if let Some(hit) = pick {
                             self.install_vsix(&hit);
                         }
@@ -4494,6 +4599,7 @@ impl OcelotApp {
     fn search_marketplace(&mut self) {
         let query = self.extension_query.trim().to_string();
         let (tx, rx) = std::sync::mpsc::channel();
+        let (icon_tx, icon_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let needle = query.to_lowercase();
             let mut error = None;
@@ -4522,9 +4628,36 @@ impl OcelotApp {
                     Vec::new()
                 }
             };
+            let mut icon_ids: Vec<String> = catalog.iter().map(|e| e.id.clone()).collect();
+            icon_ids.extend(vscode.iter().map(|h| h.id()));
+            icon_ids.truncate(24);
             let _ = tx.send((catalog, vscode, error));
+            // Icons stream in after the rows paint: one request each, and a
+            // failure simply leaves that row text-only, as it always was.
+            let Ok(client) = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+            else {
+                return;
+            };
+            for id in icon_ids {
+                let Some(url) = icon_url_for_id(&id) else {
+                    continue;
+                };
+                let (icon_tx, client) = (icon_tx.clone(), client.clone());
+                std::thread::spawn(move || {
+                    if let Ok(response) = client.get(url).send() {
+                        if response.status().is_success() {
+                            if let Ok(bytes) = response.bytes() {
+                                let _ = icon_tx.send((id, bytes.to_vec()));
+                            }
+                        }
+                    }
+                });
+            }
         });
         self.marketplace_receiver = Some(rx);
+        self.icon_receiver = Some(icon_rx);
         self.extension_install_status = "Searching both marketplaces…".to_string();
     }
 
@@ -4605,6 +4738,32 @@ impl OcelotApp {
                 2 => {
                     self.extension_query = "prettier".to_string();
                     self.search_marketplace();
+                }
+                3 => {
+                    // Open the detail window for whatever the last search found,
+                    // the way clicking a listing name does.
+                    if let Some(entry) = self.ocelot_catalog.first().cloned() {
+                        self.open_extension_detail_from_catalog(&entry);
+                    } else if let Some(hit) = self.vscode_results.first().cloned() {
+                        self.open_extension_detail_from_vsix(&hit);
+                    }
+                }
+                _ => {}
+            },
+            "terminal" => match step {
+                1 => {
+                    // The same three fields the palette's terminal toggle sets:
+                    // the panel, its tab, and the setting the panel reads.
+                    self.settings.show_terminal = true;
+                    self.show_panel = true;
+                    self.panel_tab = PanelTab::Terminal;
+                    self.sync_terminal_visibility();
+                }
+                2 => {
+                    self.terminal.write_str("echo hello from the pty\n");
+                }
+                3 => {
+                    self.terminal.write_str("ls /src | head -6\n");
                 }
                 _ => {}
             },
@@ -4813,6 +4972,142 @@ impl OcelotApp {
                 self.marketplace_receiver = None;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Drain fetched icons as they arrive: decode once, hand egui a texture.
+    fn poll_marketplace_icons(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.icon_receiver.as_ref() else {
+            return;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok((id, bytes)) => {
+                    if let Ok(img) = image::load_from_memory(&bytes) {
+                        let rgba = img.to_rgba8();
+                        let (width, height) = rgba.dimensions();
+                        let color = egui::ColorImage::from_rgba_unmultiplied(
+                            [width as usize, height as usize],
+                            rgba.as_raw(),
+                        );
+                        let texture =
+                            ctx.load_texture(id.clone(), color, egui::TextureOptions::LINEAR);
+                        self.extension_icons.insert(id, texture);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.icon_receiver = None;
+                    break;
+                }
+            }
+        }
+    }
+
+    fn open_extension_detail_from_catalog(&mut self, entry: &CatalogEntry) {
+        self.extension_detail = Some(ExtensionDetail {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            publisher: entry.id.split('.').next().unwrap_or_default().to_string(),
+            version: entry.version.clone(),
+            description: entry.description.clone(),
+            category: entry.category.clone(),
+            installs: entry.installs,
+            origin: "Ocelot",
+            catalog_entry: Some(entry.clone()),
+            vsx_hit: None,
+        });
+    }
+
+    fn open_extension_detail_from_vsix(&mut self, hit: &ocelot_extension_host::vsx::VsxResult) {
+        self.extension_detail = Some(ExtensionDetail {
+            id: hit.id(),
+            name: hit.label().to_string(),
+            publisher: hit.namespace.clone(),
+            version: hit.version.clone(),
+            description: hit.description.clone(),
+            category: String::new(),
+            installs: hit.download_count,
+            origin: "VS Code",
+            catalog_entry: None,
+            vsx_hit: Some(hit.clone()),
+        });
+    }
+
+    /// The extension detail window: what VS Code shows on an extension page,
+    /// sized to a glance rather than a docs site. Opened by clicking a name
+    /// in the listings; closes with its own close button.
+    fn render_extension_detail(&mut self, ui: &mut egui::Ui) {
+        let Some(detail) = self.extension_detail.clone() else {
+            return;
+        };
+        let mut open = true;
+        let origin_color = if detail.origin == "Ocelot" {
+            ui.visuals().selection.bg_fill
+        } else {
+            egui::Color32::from_rgb(0x00, 0x78, 0xD4)
+        };
+        let mut install_catalog = detail.catalog_entry.clone();
+        let mut install_vsix = detail.vsx_hit.clone();
+        let ctx = ui.ctx();
+        egui::Window::new(detail.name.clone())
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .resizable(false)
+            .default_width(430.0)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    if let Some(texture) = self.extension_icons.get(&detail.id) {
+                        ui.add(
+                            egui::Image::from_texture(texture)
+                                .fit_to_exact_size(egui::vec2(64.0, 64.0)),
+                        );
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(detail.name.clone()).strong().size(16.0));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · v{}",
+                                detail.publisher, detail.version
+                            ))
+                            .size(12.0),
+                        );
+                        ui.horizontal(|ui| {
+                            Self::origin_chip(ui, detail.origin, origin_color);
+                            ui.label(
+                                egui::RichText::new(format!("{} installs", detail.installs))
+                                    .size(11.0),
+                            );
+                        });
+                    });
+                });
+                if !detail.category.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(format!("Category: {}", detail.category)).size(12.0),
+                    );
+                }
+                if !detail.description.is_empty() {
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(detail.description.clone()).size(12.0));
+                        });
+                }
+                ui.add_space(8.0);
+                if ui.button("Install").clicked() {
+                    if let Some(entry) = install_catalog.take() {
+                        install_vsix = None;
+                        self.install_from_catalog(&entry);
+                    } else if let Some(hit) = install_vsix.take() {
+                        self.install_vsix(&hit);
+                    }
+                }
+            });
+        if !open {
+            self.extension_detail = None;
         }
     }
 
@@ -6458,6 +6753,46 @@ mod tests {
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
         assert_eq!(app.buffer.len_lines(), 3);
+    }
+
+    /// The detail window renders from listing data alone: no search, no network,
+    /// no panic — the same contract the listing rows keep.
+    #[test]
+    fn extension_detail_window_renders() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.sidebar_view = Some(SidebarView::Extensions);
+        app.extension_detail = Some(ExtensionDetail {
+            id: "esbenp.prettier-vscode".to_string(),
+            name: "Prettier - Code formatter".to_string(),
+            publisher: "esbenp".to_string(),
+            version: "11.0.0".to_string(),
+            description: "Code formatter using Prettier.".to_string(),
+            category: "Formatting".to_string(),
+            installs: 47_000_000,
+            origin: "Ocelot",
+            catalog_entry: Some(CatalogEntry {
+                id: "esbenp.prettier-vscode".to_string(),
+                name: "Prettier - Code formatter".to_string(),
+                description: "Code formatter using Prettier.".to_string(),
+                category: "Formatting".to_string(),
+                installs: 47_000_000,
+                version: "11.0.0".to_string(),
+            }),
+            vsx_hit: None,
+        });
+        let ctx = HeadlessContext::new();
+        ctx.run(&mut app);
+    }
+
+    /// Icon URLs derive from the `namespace.name` id, the same shape every
+    /// registry uses; an id without a namespace has no icon to show.
+    #[test]
+    fn icon_urls_come_from_the_namespace_name_id() {
+        assert_eq!(
+            icon_url_for_id("esbenp.prettier-vscode").as_deref(),
+            Some("https://open-vsx.org/api/esbenp/prettier-vscode/latest/file/icon.png")
+        );
+        assert_eq!(icon_url_for_id("no-dot-id"), None);
     }
 
     /// The theme must paint the widget states, not just the panel fill.

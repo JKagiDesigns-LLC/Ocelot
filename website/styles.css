@@ -712,6 +712,22 @@ tr:nth-child(even) td {
   position: relative;
 }
 
+/* A real recording replaces the animated mock: the window loses its
+   padding so the video runs edge to edge, like the app itself. */
+.demo-window:has(.demo-video) {
+  padding: 0;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.demo-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #000;
+}
+
 .demo-bar {
   display: flex;
   gap: 6px;

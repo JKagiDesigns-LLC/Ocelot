@@ -64,7 +64,7 @@ impl Shell {
                 .with_min_inner_size([640.0, 480.0]),
             ..Default::default()
         };
-        eframe::run_native(
+        let result = eframe::run_native(
             "Ocelot",
             options,
             Box::new(|cc| {
@@ -79,7 +79,14 @@ impl Shell {
                     app
                 }))
             }),
-        )
+        );
+        // The event loop only ends when the viewport closes; the app never
+        // asks for that itself, so a clean return here is worth a line on
+        // stderr for diagnosing the intermittent early exits.
+        if result.is_ok() {
+            eprintln!("ocelot: event loop ended (viewport closed)");
+        }
+        result
     }
 }
 
