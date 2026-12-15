@@ -68,6 +68,18 @@ enum LspRequest {
         line: u32,
         character: u32,
     },
+    PrepareCallHierarchy {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    CallHierarchyCalls {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        item: serde_json::Value,
+        outgoing: bool,
+    },
     DocumentSymbols {
         workspace_root: PathBuf,
         file_path: PathBuf,
@@ -463,6 +475,66 @@ impl LspWorker {
                                         .await;
                                     (method, res)
                                 }
+                                LspRequest::PrepareCallHierarchy {
+                                    workspace_root,
+                                    file_path,
+                                    line,
+                                    character,
+                                } => {
+                                    let method =
+                                        "textDocument/prepareCallHierarchy".to_string();
+                                    let params = serde_json::json!({
+                                        "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                        "position": { "line": line, "character": character }
+                                    });
+                                    let res = match manager
+                                        .get_or_start(&workspace_root, &file_path)
+                                        .await
+                                    {
+                                        Ok(_guard) => {
+                                            manager
+                                                .request(
+                                                    &workspace_root,
+                                                    &file_path,
+                                                    &method,
+                                                    params,
+                                                )
+                                                .await
+                                        }
+                                        Err(e) => Err(e),
+                                    };
+                                    (method, res)
+                                }
+                                LspRequest::CallHierarchyCalls {
+                                    workspace_root,
+                                    file_path,
+                                    item,
+                                    outgoing,
+                                } => {
+                                    let method = if outgoing {
+                                        "callHierarchy/outgoingCalls".to_string()
+                                    } else {
+                                        "callHierarchy/incomingCalls".to_string()
+                                    };
+                                    let params = serde_json::json!({ "item": item });
+                                    let res = match manager
+                                        .get_or_start(&workspace_root, &file_path)
+                                        .await
+                                    {
+                                        Ok(_guard) => {
+                                            manager
+                                                .request(
+                                                    &workspace_root,
+                                                    &file_path,
+                                                    &method,
+                                                    params,
+                                                )
+                                                .await
+                                        }
+                                        Err(e) => Err(e),
+                                    };
+                                    (method, res)
+                                }
                                 LspRequest::DocumentHighlight {
                                     workspace_root,
                                     file_path,
@@ -690,6 +762,36 @@ impl LspWorker {
         let _ = self.request_tx.send(LspRequest::CodeLens {
             workspace_root,
             file_path,
+        });
+    }
+
+    pub fn prepare_call_hierarchy(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    ) {
+        let _ = self.request_tx.send(LspRequest::PrepareCallHierarchy {
+            workspace_root,
+            file_path,
+            line,
+            character,
+        });
+    }
+
+    pub fn call_hierarchy_calls(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        item: serde_json::Value,
+        outgoing: bool,
+    ) {
+        let _ = self.request_tx.send(LspRequest::CallHierarchyCalls {
+            workspace_root,
+            file_path,
+            item,
+            outgoing,
         });
     }
 

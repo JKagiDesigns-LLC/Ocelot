@@ -85,6 +85,11 @@ pub struct OcelotApp {
     markdown_preview: bool,
     /// The open compare window: a title and the diff lines it shows.
     diff_view: Option<(String, Vec<ocelot_core::diff::DiffLine>)>,
+    /// The call hierarchy window, once prepared and resolved.
+    call_hierarchy: Option<CallHierarchyView>,
+    /// The server's item for the symbol under the cursor, kept so the
+    /// incoming/outgoing follow-up requests can carry it verbatim.
+    hier_item: Option<serde_json::Value>,
     /// Set when the last search failed, so the panel can say why instead of looking empty.
     global_search_error: Option<String>,
     /// True when results were cut off by the cap.
@@ -285,6 +290,24 @@ impl PanelTab {
             PanelTab::Ports => "Ports",
         }
     }
+}
+
+/// One row of the call hierarchy: what the server called something, and
+/// where clicking would jump.
+#[derive(Debug, Clone)]
+struct HierRow {
+    label: String,
+    detail: String,
+    target: Option<(std::path::PathBuf, usize)>,
+}
+
+/// The open call hierarchy window: the symbol under the cursor, its callers
+/// and its callees as the server reported them.
+#[derive(Debug, Clone)]
+struct CallHierarchyView {
+    root: HierRow,
+    callers: Vec<HierRow>,
+    callees: Vec<HierRow>,
 }
 
 /// One entry of the Problems panel: a message plus the component that reported it.
@@ -706,6 +729,8 @@ impl OcelotApp {
             bookmarks: Vec::new(),
             markdown_preview: false,
             diff_view: None,
+            call_hierarchy: None,
+            hier_item: None,
             global_search_error: None,
             global_search_truncated: false,
             global_search_awaiting: None,
@@ -1282,6 +1307,7 @@ impl OcelotApp {
         }
         self.render_extension_detail(ui);
         self.render_diff_window(ui);
+        self.render_call_hierarchy(ui);
 
         // Occurrences of the symbol under the cursor, asked for at a throttled
         // rate: cursor moves fire faster than a server should be asked about.
@@ -1322,6 +1348,106 @@ impl OcelotApp {
             } else if result.method == "textDocument/publishDiagnostics" {
                 if let Some(data) = &result.data {
                     self.ingest_diagnostics(data);
+                }
+            } else if result.method == "textDocument/prepareCallHierarchy" {
+                if let Some(data) = &result.data {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                        if let Some(items) = value.as_array().and_then(|a| a.first()) {
+                            let uri = items
+                                .get("uri")
+                                .and_then(|u| u.as_str())
+                                .unwrap_or_default();
+                            let line = items
+                                .get("selectionRange")
+                                .and_then(|r| r.get("start"))
+                                .and_then(|s| s.get("line"))
+                                .and_then(|l| l.as_u64())
+                                .map(|l| l as usize);
+                            self.hier_item = Some(items.clone());
+                            let root = HierRow {
+                                label: items
+                                    .get("name")
+                                    .and_then(|n| n.as_str())
+                                    .unwrap_or("?")
+                                    .to_string(),
+                                detail: items
+                                    .get("detail")
+                                    .and_then(|d| d.as_str())
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                target: Self::uri_to_path(uri).map(|p| (p, line.unwrap_or(0))),
+                            };
+                            self.call_hierarchy = Some(CallHierarchyView {
+                                root,
+                                callers: Vec::new(),
+                                callees: Vec::new(),
+                            });
+                            if let (Some(root), Some(item)) =
+                                (self.workspace_root.clone(), self.hier_item.clone())
+                            {
+                                if let Some(path) = self.file_path.clone() {
+                                    self.lsp_worker.call_hierarchy_calls(
+                                        root.clone(),
+                                        path.clone(),
+                                        item.clone(),
+                                        false,
+                                    );
+                                    self.lsp_worker.call_hierarchy_calls(root, path, item, true);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if result.method == "callHierarchy/incomingCalls"
+                || result.method == "callHierarchy/outgoingCalls"
+            {
+                let outgoing = result.method == "callHierarchy/outgoingCalls";
+                if let Some(data) = &result.data {
+                    if let Some(view) = &mut self.call_hierarchy {
+                        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                            if let Some(entries) = value.as_array() {
+                                let rows = entries.iter().filter_map(|entry| {
+                                    let side = if outgoing {
+                                        entry.get("to")
+                                    } else {
+                                        entry.get("from")
+                                    }?;
+                                    let label = side
+                                        .get("name")
+                                        .and_then(|n| n.as_str())
+                                        .unwrap_or("?")
+                                        .to_string();
+                                    let detail = side
+                                        .get("detail")
+                                        .and_then(|d| d.as_str())
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    let uri = side
+                                        .get("uri")
+                                        .and_then(|u| u.as_str())
+                                        .unwrap_or_default();
+                                    let line = side
+                                        .get("selectionRange")
+                                        .and_then(|r| r.get("start"))
+                                        .and_then(|s| s.get("line"))
+                                        .and_then(|l| l.as_u64())
+                                        .map(|l| l as usize);
+                                    Some(HierRow {
+                                        label,
+                                        detail,
+                                        target: Self::uri_to_path(uri)
+                                            .map(|p| (p, line.unwrap_or(0))),
+                                    })
+                                });
+                                let rows: Vec<HierRow> = rows.collect();
+                                if outgoing {
+                                    view.callees = rows;
+                                } else {
+                                    view.callers = rows;
+                                }
+                            }
+                        }
+                    }
                 }
             } else if result.method == "textDocument/documentHighlight" {
                 self.highlight_ranges.clear();
@@ -2302,6 +2428,99 @@ impl OcelotApp {
                 continue;
             }
             paint.rect_filled(rect, 1.0, color);
+        }
+    }
+
+    /// Ask the server what the symbol under the cursor is, then let the
+    /// incoming and outgoing follow-ups fill the window in.
+    fn show_call_hierarchy(&mut self) {
+        let (Some(path), Some(root), Some(cursor)) = (
+            self.file_path.clone(),
+            self.workspace_root.clone(),
+            self.cursors.cursors().first().copied(),
+        ) else {
+            self.status = "Call hierarchy needs a file, a workspace and a cursor".to_string();
+            return;
+        };
+        self.call_hierarchy = None;
+        self.lsp_worker.prepare_call_hierarchy(
+            root,
+            path,
+            cursor.pos.line as u32,
+            cursor.pos.column as u32,
+        );
+        self.status = "Resolving call hierarchy…".to_string();
+    }
+
+    /// The hierarchy window: root on top, callers above callees, every row
+    /// jumping to its declaration when clicked.
+    fn render_call_hierarchy(&mut self, ui: &mut egui::Ui) {
+        let Some(view) = self.call_hierarchy.clone() else {
+            return;
+        };
+        let mut open = true;
+        let dim = ui.visuals().widgets.inactive.fg_stroke.color;
+        egui::Window::new(format!("Call hierarchy: {}", view.root.label))
+            .open(&mut open)
+            .default_size([520.0, 420.0])
+            .show(ui.ctx(), |ui| {
+                let mut jump: Option<(std::path::PathBuf, usize)> = None;
+                let mut row = |ui: &mut egui::Ui, row: &HierRow, prefix: &str, indent: bool| {
+                    let label = ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{prefix}{}", row.label)).strong(),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if !row.detail.is_empty() {
+                        ui.label(egui::RichText::new(&row.detail).size(11.0).color(dim));
+                    }
+                    let _ = indent;
+                    if label.clicked() {
+                        if let Some(target) = &row.target {
+                            jump = Some(target.clone());
+                        }
+                    }
+                };
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.label(egui::RichText::new("symbol").size(11.0).color(dim));
+                    row(ui, &view.root, "", false);
+                    ui.add_space(6.0);
+                    if view.callers.is_empty() {
+                        ui.label(
+                            egui::RichText::new("No callers reported")
+                                .size(11.0)
+                                .color(dim),
+                        );
+                    } else {
+                        ui.label(egui::RichText::new("callers").size(11.0).color(dim));
+                        for caller in &view.callers {
+                            row(ui, caller, "← ", false);
+                        }
+                    }
+                    ui.add_space(6.0);
+                    if view.callees.is_empty() {
+                        ui.label(
+                            egui::RichText::new("No callees reported")
+                                .size(11.0)
+                                .color(dim),
+                        );
+                    } else {
+                        ui.label(egui::RichText::new("callees").size(11.0).color(dim));
+                        for callee in &view.callees {
+                            row(ui, callee, "→ ", false);
+                        }
+                    }
+                });
+                if let Some((path, line)) = jump {
+                    if self.file_path.as_deref() != Some(path.as_path()) {
+                        self.open_path(path.clone());
+                    }
+                    self.pending_goto = Some(ocelot_core::Position { line, column: 0 });
+                }
+            });
+        if !open {
+            self.call_hierarchy = None;
         }
     }
 
@@ -3507,6 +3726,7 @@ impl OcelotApp {
                     "bookmarks.next" => self.jump_bookmark(1),
                     "bookmarks.prev" => self.jump_bookmark(-1),
                     "scm.compareWithHead" => self.compare_with_head(),
+                    "callHierarchy.show" => self.show_call_hierarchy(),
                     "markdown.togglePreview" => {
                         self.markdown_preview = !self.markdown_preview;
                         self.status = if self.markdown_preview {
@@ -3842,6 +4062,10 @@ impl OcelotApp {
             (
                 "scm.compareWithHead".to_string(),
                 "Git: Compare Active File with HEAD".to_string(),
+            ),
+            (
+                "callHierarchy.show".to_string(),
+                "Calls: Show Call Hierarchy at Cursor".to_string(),
             ),
             (
                 "New File".to_string(),
@@ -7590,6 +7814,28 @@ mod tests {
         let mut app = OcelotApp::new(&egui::Context::default());
         app.open_path(file);
         app.markdown_preview = true;
+        let ctx = HeadlessContext::new();
+        ctx.run(&mut app);
+    }
+
+    /// The hierarchy window renders root, callers and callees without
+    /// panicking, empty sections included.
+    #[test]
+    fn call_hierarchy_window_renders() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.call_hierarchy = Some(CallHierarchyView {
+            root: HierRow {
+                label: "main".to_string(),
+                detail: "fn".to_string(),
+                target: None,
+            },
+            callers: vec![HierRow {
+                label: "wrapper".to_string(),
+                detail: "fn".to_string(),
+                target: None,
+            }],
+            callees: Vec::new(),
+        });
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
     }
