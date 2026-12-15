@@ -615,7 +615,8 @@ tr:nth-child(even) td {
 
 .carousel-track {
   position: relative;
-  min-height: 300px;
+  /* 340px: the capped 320px video window plus breathing room. */
+  min-height: 340px;
 }
 
 .carousel-slide {
@@ -713,18 +714,22 @@ tr:nth-child(even) td {
 }
 
 /* A real recording replaces the animated mock: the window loses its
-   padding so the video runs edge to edge, like the app itself. */
+   padding so the video runs edge to edge, like the app itself. The height
+   is capped because the slides are absolutely positioned inside a fixed
+   track: an uncapped 16:9 video is taller than the track and would spill
+   over the sections below it. */
 .demo-window:has(.demo-video) {
   padding: 0;
   overflow: hidden;
   min-height: 0;
+  height: 320px;
 }
 
 .demo-video {
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
+  height: 100%;
+  object-fit: contain;
   background: #000;
 }
 
