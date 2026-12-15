@@ -655,3 +655,9 @@ Evidence gathered 2026-12-15:
   phases land.
 - Still queued from the feature list: markdown preview, side-by-side
   diff view, git graph, call/type hierarchy.
+
+Container story verified: `scripts/run-ocelot-container.sh` in web mode
+puts the editor on a virtual display, x11vnc shares it, and the noVNC
+proxy serves the browser page on 6080 -- checked with the editor as the
+container's init process and the page returning 200 through the mapped
+port.

@@ -14,12 +14,13 @@ RUN cargo build --release
 
 FROM archlinux
 RUN pacman -Sy --noconfirm archlinux-keyring && \
-    pacman -Sy --noconfirm xorg-server-xvfb x11vnc python git \
+    pacman -Sy --noconfirm xorg-server-xvfb x11vnc python python-pip git openssl \
     libx11 libxkbcommon libxkbcommon-x11 libxcb libxcursor libxrandr libxi \
     ttf-dejavu && \
     rm -rf /var/cache/pacman/pkg
-# noVNC has no Arch package; its tree bundles the websockify proxy.
-RUN git clone --depth 1 https://github.com/novnc/noVNC /opt/novnc
+# noVNC has no Arch package; its proxy script needs the websockify module.
+RUN git clone --depth 1 https://github.com/novnc/noVNC /opt/novnc && \
+    pip install --break-system-packages --no-cache-dir websockify
 COPY --from=builder /build/target/release/ocelot_editor /usr/local/bin/ocelot
 COPY scripts/app-container/start-web.sh /opt/start-web.sh
 RUN chmod +x /opt/start-web.sh
