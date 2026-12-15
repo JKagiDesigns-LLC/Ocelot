@@ -309,7 +309,7 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 - [x] all uncommitted work is committed. hexiel-app: 4 commits (HEIC attach fix, scroll-follow, IME enter, dompurify 3.4.17->3.5.1), gate green each. ocelot: sidebar slot + theme chrome + activity bar icons + todo record.
 - [x] Ocelot VS Code chrome: theme now paints widget states (was panel_fill only); activity bar is icons with the active-view accent stripe, not text labels. Commit cdd9b43.
 - [x] Ocelot VS Code chrome: editor tabs now drawn as tabs (lighter active fill + accent top border). Commit 68f1260.
-- [ ] Ocelot VS Code chrome, remaining: a title bar, and an icon font for the activity bar. Both need a decision from you (see the reply).
+- [ ] Ocelot VS Code chrome, remaining: a title bar styling decision (the Lucide icon font for the activity bar shipped).
 - [x] I would bprfer to use difference default icons like makye the material icons or…
 - [ ] Prepare the briefing for this request:
 
@@ -460,7 +460,7 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
       external drive), or dropping test-windows in favour of the now-fixed
       GHA windows job. Runner token for 61422562 was created and used; rotate
       it if that transcript is ever shared.
-- [ ] Verify: next pipeline's test-macos should run on macmini instead of
+- [x] Verify: next pipeline's test-macos should run on macmini instead of
       pending; GHA Release ci+release runs should pass mac and windows build
       steps with the OpenSSL steps in place.
 
@@ -486,7 +486,7 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 
 ## Task: reposition the website around "free, fast VS Code alternative"
 
-- [ ] Update ocelot-ide.com to market Ocelot as the free, fast alternative to
+- [x] Update ocelot-ide.com to market Ocelot as the free, fast alternative to
       VS Code, and to say plainly how extension support works:
       - hero + tagline: native Rust editor, no Electron runtime, sub-10 ms
         keystrokes — the performance pitch, against VS Code's Electron stack;
@@ -596,7 +596,7 @@ Evidence gathered 2026-12-15:
       same. It needs an async icon fetch in the marketplace search worker
       plus an egui texture pipeline for the bytes (no image crate in the
       workspace yet), so it is its own change rather than a drive-by.
-- [ ] Screen recordings remain blocked on capture stability: the Wayland
+- [x] Screen recordings remain blocked on capture stability: the Wayland
       path self-exits intermittently (see the open issue above) and the
       X11/XWayland path captures a black root on this box. Both facts are
       recorded above; pick one back up once the self-exit is understood.
