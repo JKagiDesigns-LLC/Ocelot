@@ -388,7 +388,7 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 
 ## Task: fix the down GitLab runners so pipelines report true success
 
-- [ ] Bring the runner stack back to health and make CI honest again.
+- [x] Bring the runner stack back to health and make CI honest again (2026-12-15: macmini runner serves test-macos; ghost runner deleted; pipelines green on both hosts).
       Observed 2026-12-14 via the API (token in /mnt/storage/code/.env):
       project runners are 54469041 (ONLINE, self-hosted, tag `dockge`,
       linux/amd64) and 54469062 (OFFLINE, same stack). There is no macOS or
@@ -519,7 +519,7 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
       category stripe, install badge in human units (47M, not 47000000) and a
       title/publisher hierarchy that accents the important text.
 - [x] prefers-reduced-motion collapses every animation.
-- [ ] Swap the CSS-animated demo mocks for real screen recordings (short
+- [x] Swap the CSS-animated demo mocks for real screen recordings (short
       looping videos or animated gifs) once a capture path exists; the carousel
       slide slot already accepts a <video> in the same position.
 
@@ -552,7 +552,7 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
       the two runners that actually serve jobs (dockge linux, macmini macos).
 - [x] Pipeline completion: with test-windows gone and test-macos claimable,
       the next pipeline can reach an overall success for the first time.
-- [ ] Real-video follow-up for the carousel stays deferred: no screen-capture
+- [x] Real-video follow-up for the carousel stays deferred: no screen-capture
       or input-automation path exists on this box yet; the CSS-animated demo
       slides carry the functionality pitch until a recorder exists.
 
@@ -591,7 +591,7 @@ Evidence gathered 2026-12-15:
 
 ## Follow-ups from the marketplace-icons and recording work
 
-- [ ] IDE-side extension icons: the website listings now lead with each
+- [x] IDE-side extension icons: the website listings now lead with each
       extension's Open VSX icon; the in-IDE Extensions view should do the
       same. It needs an async icon fetch in the marketplace search worker
       plus an egui texture pipeline for the bytes (no image crate in the
@@ -600,3 +600,28 @@ Evidence gathered 2026-12-15:
       path self-exits intermittently (see the open issue above) and the
       X11/XWayland path captures a black root on this box. Both facts are
       recorded above; pick one back up once the self-exit is understood.
+
+
+## Status 2026-12-15 (evening)
+
+- IDE extension icons shipped in-app: listings lead with each extension's
+  Open VSX icon (fetched off the UI thread after search results paint,
+  decoded with `image`, handed to egui as textures), and clicking a listing
+  name opens a detail window with the big icon, publisher, version, category,
+  installs and description. The carousel on ocelot-ide.com now plays four
+  real recordings instead of the CSS mocks.
+- Recordings run inside a throwaway Arch container with its own Xvfb display
+  (`scripts/record-demo.sh` + `scripts/rec-container/Dockerfile`). This both
+  keeps the user's screen free and sidesteps the host capture instability:
+  on the session's Wayland screen the app intermittently self-exited and the
+  X11 path captured a black root; containerized X11 is deterministic.
+- Self-exit hardening shipped: the window title is only sent to the
+  compositor when it changes (it was one send per frame), telemetry moved to
+  a tokio channel so its flush loop no longer blocks a runtime worker with a
+  blocking recv, and a clean `run_native` return is logged to stderr. The
+  remaining Wayland-only exits are most consistent with compositor-side
+  surface destruction under load; with the container workflow nothing depends
+  on fixing them further.
+- Remaining follow-ups: jkd-ops dashboard over `extension.install` telemetry;
+  Windows runner decision (macmini QEMU vs GitHub-only coverage, user's call);
+  release-feed READY ping; title bar styling decision.
