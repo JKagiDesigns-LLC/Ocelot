@@ -98,6 +98,40 @@ pub fn diff_lines(old: &str, new: &str) -> Vec<DiffLine> {
     out
 }
 
+/// Align a line diff into rows for a side-by-side view: one row per line of
+/// each version, with a missing side as None. Change runs pair positionally
+/// so old and new sit across from each other.
+pub fn pair_side_by_side(lines: &[DiffLine]) -> Vec<(Option<String>, Option<String>)> {
+    let mut rows: Vec<(Option<String>, Option<String>)> = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
+    let mut added: Vec<String> = Vec::new();
+    for line in lines {
+        match line.kind {
+            DiffKind::Equal => {
+                flush_pairs(&mut removed, &mut added, &mut rows);
+                rows.push((Some(line.text.clone()), Some(line.text.clone())));
+            }
+            DiffKind::Removed => removed.push(line.text.clone()),
+            DiffKind::Added => added.push(line.text.clone()),
+        }
+    }
+    flush_pairs(&mut removed, &mut added, &mut rows);
+    rows
+}
+
+fn flush_pairs(
+    removed: &mut Vec<String>,
+    added: &mut Vec<String>,
+    rows: &mut Vec<(Option<String>, Option<String>)>,
+) {
+    let count = removed.len().max(added.len());
+    for i in 0..count {
+        rows.push((removed.get(i).cloned(), added.get(i).cloned()));
+    }
+    removed.clear();
+    added.clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +168,21 @@ mod tests {
                 DiffKind::Added
             ]
         );
+    }
+
+    #[test]
+    fn side_by_side_pairs_changed_lines_across_the_sides() {
+        let diff = diff_lines("a\nb\nc\n", "a\nx\nc\n");
+        let rows = pair_side_by_side(&diff);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1], (Some("b".to_string()), Some("x".to_string())));
+    }
+
+    #[test]
+    fn side_by_side_leaves_the_missing_side_empty() {
+        let diff = diff_lines("a\nc\n", "a\nb\nc\n");
+        let rows = pair_side_by_side(&diff);
+        assert_eq!(rows[1], (None, Some("b".to_string())));
     }
 
     #[test]

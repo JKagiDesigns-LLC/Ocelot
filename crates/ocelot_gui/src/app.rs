@@ -87,6 +87,8 @@ pub struct OcelotApp {
     diff_view: Option<(String, Vec<ocelot_core::diff::DiffLine>)>,
     /// The call hierarchy window, once prepared and resolved.
     call_hierarchy: Option<CallHierarchyView>,
+    /// The git graph window's text, monospace and straight from git.
+    git_graph: Option<String>,
     /// The server's item for the symbol under the cursor, kept so the
     /// incoming/outgoing follow-up requests can carry it verbatim.
     hier_item: Option<serde_json::Value>,
@@ -730,6 +732,7 @@ impl OcelotApp {
             markdown_preview: false,
             diff_view: None,
             call_hierarchy: None,
+            git_graph: None,
             hier_item: None,
             global_search_error: None,
             global_search_truncated: false,
@@ -1308,6 +1311,7 @@ impl OcelotApp {
         self.render_extension_detail(ui);
         self.render_diff_window(ui);
         self.render_call_hierarchy(ui);
+        self.render_git_graph(ui);
 
         // Occurrences of the symbol under the cursor, asked for at a throttled
         // rate: cursor moves fire faster than a server should be asked about.
@@ -2431,6 +2435,47 @@ impl OcelotApp {
         }
     }
 
+    /// The commit graph, straight from git's own --graph output: lanes,
+    /// branches and decorations in monospace, which is how git already draws
+    /// them and the honest v1 of a graph view.
+    fn show_git_graph(&mut self) {
+        let Some(root) = self.workspace_root.clone() else {
+            self.status = "The graph needs a workspace root".to_string();
+            return;
+        };
+        match std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["log", "--graph", "--oneline", "--decorate", "-n", "200"])
+            .output()
+        {
+            Ok(output) if output.status.success() => {
+                self.git_graph = Some(String::from_utf8_lossy(&output.stdout).to_string());
+            }
+            _ => self.status = "git log --graph failed".to_string(),
+        }
+    }
+
+    fn render_git_graph(&mut self, ui: &mut egui::Ui) {
+        let Some(text) = self.git_graph.clone() else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new("Commit graph")
+            .open(&mut open)
+            .default_size([720.0, 520.0])
+            .show(ui.ctx(), |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for line in text.lines() {
+                        ui.label(egui::RichText::new(line).monospace().size(12.0));
+                    }
+                });
+            });
+        if !open {
+            self.git_graph = None;
+        }
+    }
+
     /// Ask the server what the symbol under the cursor is, then let the
     /// incoming and outgoing follow-ups fill the window in.
     fn show_call_hierarchy(&mut self) {
@@ -2573,35 +2618,66 @@ impl OcelotApp {
         let dim = ui.visuals().widgets.inactive.fg_stroke.color;
         egui::Window::new(title.clone())
             .open(&mut open)
-            .default_size([760.0, 520.0])
+            .default_size([980.0, 520.0])
             .show(ui.ctx(), |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     let row_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
                     let width = ui.available_width();
-                    for line in &lines {
-                        let (color, prefix) = match line.kind {
-                            ocelot_core::diff::DiffKind::Equal => (dim, " "),
-                            ocelot_core::diff::DiffKind::Added => (dim, "+"),
-                            ocelot_core::diff::DiffKind::Removed => (dim, "-"),
-                        };
-                        let tint = match line.kind {
-                            ocelot_core::diff::DiffKind::Equal => egui::Color32::TRANSPARENT,
-                            ocelot_core::diff::DiffKind::Added => added,
-                            ocelot_core::diff::DiffKind::Removed => removed,
-                        };
+                    let gutter = 8.0;
+                    let half = (width - gutter) / 2.0;
+                    for (left, right) in ocelot_core::diff::pair_side_by_side(&lines) {
                         let (rect, _) = ui.allocate_exact_size(
                             egui::vec2(width, row_height),
                             egui::Sense::hover(),
                         );
-                        if tint != egui::Color32::TRANSPARENT {
-                            ui.painter().rect_filled(rect, 0.0, tint);
+                        let changed = match (&left, &right) {
+                            (Some(l), Some(r)) => l != r,
+                            _ => true,
+                        };
+                        if changed {
+                            if left.is_some() {
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_size(
+                                        rect.min,
+                                        egui::vec2(half, row_height),
+                                    ),
+                                    0.0,
+                                    removed,
+                                );
+                            }
+                            if right.is_some() {
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_size(
+                                        rect.min + egui::vec2(half + gutter, 0.0),
+                                        egui::vec2(half, row_height),
+                                    ),
+                                    0.0,
+                                    added,
+                                );
+                            }
                         }
-                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(prefix).color(color));
-                                ui.label(egui::RichText::new(&line.text).color(color));
-                            });
-                        });
+                        ui.allocate_new_ui(
+                            egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                                rect.min,
+                                egui::vec2(half, row_height),
+                            )),
+                            |ui| {
+                                if let Some(text) = &left {
+                                    ui.label(egui::RichText::new(text).color(dim));
+                                }
+                            },
+                        );
+                        ui.allocate_new_ui(
+                            egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                                rect.min + egui::vec2(half + gutter, 0.0),
+                                egui::vec2(half, row_height),
+                            )),
+                            |ui| {
+                                if let Some(text) = &right {
+                                    ui.label(egui::RichText::new(text).color(dim));
+                                }
+                            },
+                        );
                     }
                 });
             });
@@ -3727,6 +3803,7 @@ impl OcelotApp {
                     "bookmarks.prev" => self.jump_bookmark(-1),
                     "scm.compareWithHead" => self.compare_with_head(),
                     "callHierarchy.show" => self.show_call_hierarchy(),
+                    "git.showGraph" => self.show_git_graph(),
                     "markdown.togglePreview" => {
                         self.markdown_preview = !self.markdown_preview;
                         self.status = if self.markdown_preview {
@@ -4066,6 +4143,10 @@ impl OcelotApp {
             (
                 "callHierarchy.show".to_string(),
                 "Calls: Show Call Hierarchy at Cursor".to_string(),
+            ),
+            (
+                "git.showGraph".to_string(),
+                "Git: Show Commit Graph".to_string(),
             ),
             (
                 "New File".to_string(),
@@ -7814,6 +7895,15 @@ mod tests {
         let mut app = OcelotApp::new(&egui::Context::default());
         app.open_path(file);
         app.markdown_preview = true;
+        let ctx = HeadlessContext::new();
+        ctx.run(&mut app);
+    }
+
+    /// The graph window renders git's own drawing without panicking.
+    #[test]
+    fn git_graph_window_renders() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.git_graph = Some("* 1111111 (HEAD -> main) one commit\n* 2222222 second\n".to_string());
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
     }
