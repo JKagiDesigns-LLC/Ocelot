@@ -555,3 +555,17 @@ import js) — bash(cd /tmp/lucide-static/package timeout curl -s https://) bash
 - [ ] Real-video follow-up for the carousel stays deferred: no screen-capture
       or input-automation path exists on this box yet; the CSS-animated demo
       slides carry the functionality pitch until a recorder exists.
+
+## Milestone: fully green CI on every host (2026-12-14)
+
+- [x] mac x64 release link fixed by building OpenSSL 3.5.1 from source for
+      darwin64-x86_64 in that job (brew's openssl on the arm64 runners has
+      no x86_64 slice; ld said symbol(s) not found for architecture x86_64).
+- [x] GitHub Actions Release run for a554b74: all four matrix jobs success
+      (linux, mac arm64, mac x64, windows) — first fully green four-platform
+      release run.
+- [x] GitLab pipeline for a554b74: overall success — first ever for this
+      project; test-macos ran on the macmini runner, no pend-forever jobs.
+- [ ] User-side: the update demo (reopen ocelot; installed a3eb2bb -> feed
+      a554b74), a jkd-ops dashboard query over extension.install events, and
+      real screen recordings for the carousel whenever a capture path exists.
