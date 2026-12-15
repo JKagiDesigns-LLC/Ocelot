@@ -625,3 +625,33 @@ Evidence gathered 2026-12-15:
 - Remaining follow-ups: jkd-ops dashboard over `extension.install` telemetry;
   Windows runner decision (macmini QEMU vs GitHub-only coverage, user's call);
   release-feed READY ping; title bar styling decision.
+
+## Status 2026-12-15 (night)
+
+- Language-server diagnostics ship end to end: the client now forwards
+  server notifications, every request arm starts its session first, and
+  the handshake sends `initialized` (rust-analyzer killed itself without
+  it). Problems rows carry severity and position and jump on click;
+  errors/warnings underline their span; a headless integration test
+  drives a real rust-analyzer over the whole path.
+- Editor workbench trio shipped: symbol-under-cursor occurrence
+  highlights over `textDocument/documentHighlight`, bookmarks (toggle /
+  next / previous from the palette, margin marks), and cross-file
+  Replace All in the search viewlet.
+- Container and VPS story: `scripts/app-container/Dockerfile` builds a
+  runtime image (Arch base matching the host's glibc/OpenSSL, X
+  libraries, Xvfb, x11vnc, noVNC cloned from upstream because Arch has
+  no package for it), `scripts/run-ocelot-container.sh` runs the editor
+  either on the host X display or as a browser page on :6080 through
+  noVNC -- the VPS workflow is `ssh -L 6080:localhost:6080 vps` plus a
+  browser tab.
+- Open, recorded but not chased: inside the capture container
+  rust-analyzer logs "No path was found" for the didOpen uri even on its
+  own filesystem, while the same flow passes headless on the host; the
+  product chain is proven by the integration test, the container
+  environment quirk is not understood. Demo-mode repaint ticks also
+  starve intermittently under some container runs (the scripted
+  sequences sometimes stop after one phase); recordings re-run until the
+  phases land.
+- Still queued from the feature list: markdown preview, side-by-side
+  diff view, git graph, call/type hierarchy.
