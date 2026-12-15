@@ -81,6 +81,8 @@ pub struct OcelotApp {
     highlight_path: Option<std::path::PathBuf>,
     /// Bookmarked (file, line) pairs, in the order they were added.
     bookmarks: Vec<(String, usize)>,
+    /// The active markdown file shows its rendered preview instead of text.
+    markdown_preview: bool,
     /// Set when the last search failed, so the panel can say why instead of looking empty.
     global_search_error: Option<String>,
     /// True when results were cut off by the cap.
@@ -700,6 +702,7 @@ impl OcelotApp {
             highlight_last_sent: None,
             highlight_path: None,
             bookmarks: Vec::new(),
+            markdown_preview: false,
             global_search_error: None,
             global_search_truncated: false,
             global_search_awaiting: None,
@@ -2298,6 +2301,112 @@ impl OcelotApp {
         }
     }
 
+    /// Whether the pane's tab is a markdown file and the preview is armed.
+    fn pane_shows_markdown(&self, pane_index: usize) -> bool {
+        self.open_files
+            .get(self.panes[pane_index].tab_index)
+            .map(|(path, _)| {
+                path.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e == "md" || e == "markdown")
+            })
+            .unwrap_or(false)
+    }
+
+    /// The rendered preview: headings, lists, fenced code, quotes and rules,
+    /// with the inline shapes drawn as styled spans. What the parser does not
+    /// understand stays on the page as plain text rather than vanishing.
+    fn render_markdown_preview(&mut self, ui: &mut egui::Ui, pane_index: usize) {
+        let Some((_, buffer)) = self.open_files.get(self.panes[pane_index].tab_index) else {
+            return;
+        };
+        let document = buffer.text().to_string();
+        let dim = ui.visuals().widgets.inactive.fg_stroke.color;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add_space(6.0);
+            for block in crate::markdown::parse(&document) {
+                match block {
+                    crate::markdown::Block::Heading { level, text } => {
+                        let size = match level {
+                            1 => 24.0,
+                            2 => 19.0,
+                            3 => 16.0,
+                            _ => 14.0,
+                        };
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(text).strong().size(size));
+                    }
+                    crate::markdown::Block::Paragraph(text) => {
+                        ui.add_space(2.0);
+                        Self::preview_spans(ui, &text, dim);
+                    }
+                    crate::markdown::Block::List { ordered, items } => {
+                        ui.add_space(2.0);
+                        for (i, item) in items.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                let marker = if ordered {
+                                    format!("{}.", i + 1)
+                                } else {
+                                    "\u{2022}".to_string()
+                                };
+                                ui.label(egui::RichText::new(marker).color(dim));
+                                Self::preview_spans(ui, item, dim);
+                            });
+                        }
+                    }
+                    crate::markdown::Block::Quote(lines) => {
+                        ui.add_space(2.0);
+                        for line in lines {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("\u{2502}").color(dim));
+                                Self::preview_spans(ui, &line, dim);
+                            });
+                        }
+                    }
+                    crate::markdown::Block::Code { lang, lines } => {
+                        ui.add_space(4.0);
+                        egui::Frame::none()
+                            .fill(egui::Color32::from_gray(24))
+                            .rounding(4.0)
+                            .inner_margin(8.0)
+                            .show(ui, |ui| {
+                                if !lang.is_empty() {
+                                    ui.label(egui::RichText::new(lang).size(10.0).color(dim));
+                                }
+                                for line in lines {
+                                    ui.label(egui::RichText::new(line).monospace().size(12.0));
+                                }
+                            });
+                    }
+                    crate::markdown::Block::Rule => {
+                        ui.add_space(4.0);
+                        ui.separator();
+                    }
+                }
+            }
+            ui.add_space(8.0);
+        });
+    }
+
+    /// Draw one string's inline spans as a wrapped row of styled labels.
+    fn preview_spans(ui: &mut egui::Ui, text: &str, dim: egui::Color32) {
+        ui.horizontal_wrapped(|ui| {
+            for (part, kind) in crate::markdown::inline_spans(text) {
+                let mut rich = egui::RichText::new(part);
+                match kind {
+                    crate::markdown::SpanKind::Bold => rich = rich.strong(),
+                    crate::markdown::SpanKind::Italic => rich = rich.italics(),
+                    crate::markdown::SpanKind::Code => {
+                        rich = rich.code();
+                    }
+                    crate::markdown::SpanKind::Link => rich = rich.strong().underline(),
+                    crate::markdown::SpanKind::Plain => rich = rich.color(dim),
+                }
+                ui.label(rich);
+            }
+        });
+    }
+
     /// A small mark in the margin on every bookmarked line of the pane.
     fn paint_bookmarks(
         &self,
@@ -2558,6 +2667,10 @@ impl OcelotApp {
             self.render_breadcrumbs(ui);
             self.render_code_lenses(ui);
             self.render_fold_gutter(ui, pane_index);
+            if self.markdown_preview && self.pane_shows_markdown(pane_index) {
+                self.render_markdown_preview(ui, pane_index);
+                return;
+            }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if pane_index == self.active_pane {
                     self.render_blame_gutter(ui);
@@ -3303,6 +3416,14 @@ impl OcelotApp {
                     }
                     "bookmarks.next" => self.jump_bookmark(1),
                     "bookmarks.prev" => self.jump_bookmark(-1),
+                    "markdown.togglePreview" => {
+                        self.markdown_preview = !self.markdown_preview;
+                        self.status = if self.markdown_preview {
+                            "Markdown preview on".to_string()
+                        } else {
+                            "Markdown preview off".to_string()
+                        };
+                    }
                     "workbench.action.terminal.toggleTerminal" => {
                         self.settings.show_terminal = !self.settings.show_terminal;
                         self.show_panel = true;
@@ -3622,6 +3743,10 @@ impl OcelotApp {
             (
                 "bookmarks.prev".to_string(),
                 "Bookmarks: Previous".to_string(),
+            ),
+            (
+                "markdown.togglePreview".to_string(),
+                "Markdown: Toggle Preview".to_string(),
             ),
             (
                 "New File".to_string(),
@@ -7352,6 +7477,26 @@ mod tests {
         });
         app.ingest_diagnostics(&cleared.to_string());
         assert!(app.problems.is_empty());
+    }
+
+    /// The preview renders the open markdown file without panicking: the
+    /// whole egui pass over every block shape is the contract.
+    #[test]
+    fn markdown_preview_renders_the_open_file() {
+        let dir = std::env::temp_dir().join(format!("ocelot-md-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("README.md");
+        std::fs::write(
+            &file,
+            "# Title\n\nSome **bold** and `code` text.\n\n- one\n- two\n\n```rust\nfn main() {}\n```\n",
+        )
+        .unwrap();
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.open_path(file);
+        app.markdown_preview = true;
+        let ctx = HeadlessContext::new();
+        ctx.run(&mut app);
     }
 
     /// Replace All writes every matched byte span back to its file, and an
