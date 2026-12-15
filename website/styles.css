@@ -615,13 +615,14 @@ tr:nth-child(even) td {
 
 .carousel-track {
   position: relative;
-  /* 340px: the capped 320px video window plus breathing room. */
+  /* Slides stack in a single grid cell, so the track grows to the tallest
+     slide: an absolutely positioned slide could overflow a fixed track. */
+  display: grid;
   min-height: 340px;
 }
 
 .carousel-slide {
-  position: absolute;
-  inset: 0;
+  grid-area: 1 / 1;
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 26px;
@@ -722,7 +723,9 @@ tr:nth-child(even) td {
   padding: 0;
   overflow: hidden;
   min-height: 0;
-  height: 320px;
+  /* The recordings are 16:9; an exactly-16:9 slot means object-fit has
+     nothing to letterbox. */
+  aspect-ratio: 16 / 9;
 }
 
 .demo-video {

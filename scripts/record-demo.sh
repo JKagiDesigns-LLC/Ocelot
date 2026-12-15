@@ -15,8 +15,8 @@ DIR="${2:?missing workspace dir}"
 OUT="${3:?missing output mp4}"
 SECS="${4:-16}"
 FPS="${5:-8}"
-W="${6:-1600}"
-H="${7:-900}"
+W="${6:-1280}"
+H="${7:-720}"
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 IMAGE=ocelot-vm
