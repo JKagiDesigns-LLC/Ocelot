@@ -101,6 +101,9 @@ pub struct Client {
     outgoing_tx: UnboundedSender<Message>,
     response_rx: UnboundedReceiver<Response>,
     registration_rx: UnboundedReceiver<Registration>,
+    /// Server-initiated notifications (diagnostics, progress): a request
+    /// without an id is the server telling us something, not asking.
+    notification_rx: UnboundedReceiver<(String, Option<serde_json::Value>)>,
     /// Capabilities advertised in the `initialize` response.
     capabilities: ServerCapabilities,
     /// Capabilities the server registered dynamically since startup.
@@ -134,6 +137,8 @@ impl Client {
         let (response_tx, response_rx) = tokio::sync::mpsc::unbounded_channel::<Response>();
         let (registration_tx, registration_rx) =
             tokio::sync::mpsc::unbounded_channel::<Registration>();
+        let (notification_tx, notification_rx) =
+            tokio::sync::mpsc::unbounded_channel::<(String, Option<serde_json::Value>)>();
         let (reply_tx, mut reply_rx) = tokio::sync::mpsc::unbounded_channel::<Response>();
 
         tokio::spawn(async move {
@@ -158,6 +163,7 @@ impl Client {
             }
         });
 
+        let notification_tx = notification_tx.clone();
         tokio::spawn(async move {
             let mut reader = tokio::io::BufReader::new(stdout);
             loop {
@@ -178,6 +184,15 @@ impl Client {
                         }
                     }
                     Message::Request(req) => {
+                        // No id means notification: forward it instead of
+                        // error-replying, which is where publishDiagnostics
+                        // used to die on the floor.
+                        if req.id.is_none() {
+                            if notification_tx.send((req.method, req.params)).is_err() {
+                                break;
+                            }
+                            continue;
+                        }
                         if handle_server_request(req, &registration_tx, &reply_tx).is_err() {
                             break;
                         }
@@ -203,6 +218,7 @@ impl Client {
             outgoing_tx,
             response_rx,
             registration_rx,
+            notification_rx,
             capabilities: ServerCapabilities::default(),
             registrations: Vec::new(),
             next_id: AtomicU64::new(1),
@@ -311,6 +327,16 @@ impl Client {
     pub fn supports(&self, method: &str, path: &Path) -> bool {
         self.capabilities.supports(method)
             || crate::protocol::dynamic_support(&self.registrations, method, path)
+    }
+
+    /// Drain everything the server has told us since the last drain: one
+    /// entry per notification, method name plus raw params.
+    pub fn take_notifications(&mut self) -> Vec<(String, Option<serde_json::Value>)> {
+        let mut out = Vec::new();
+        while let Ok(n) = self.notification_rx.try_recv() {
+            out.push(n);
+        }
+        out
     }
 }
 

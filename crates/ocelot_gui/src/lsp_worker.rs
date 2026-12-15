@@ -120,6 +120,26 @@ impl LspWorker {
         let rt_handle = runtime.handle().clone();
         std::thread::spawn(move || {
             rt_handle.block_on(async {
+                // Server-initiated notifications arrive outside any request:
+                // drain them on a tick into the same result channel the GUI
+                // already polls, so publishDiagnostics reaches the editor.
+                {
+                    let manager = Arc::clone(&manager);
+                    let response_tx = response_tx.clone();
+                    tokio::spawn(async move {
+                        let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
+                        loop {
+                            tick.tick().await;
+                            for (method, params) in manager.drain_notifications() {
+                                let _ = response_tx.send(LspResult {
+                                    method,
+                                    error: None,
+                                    data: params.map(|p| p.to_string()),
+                                });
+                            }
+                        }
+                    });
+                }
                 while let Ok(req) = request_rx.recv() {
                     let response_tx = response_tx.clone();
                     let manager = Arc::clone(&manager);
@@ -140,10 +160,23 @@ impl LspWorker {
                                         "text": text,
                                     }
                                 });
-                                let res = manager
-                                    .notify(&workspace_root, &file_path, &method, params)
+                                let res = match manager
+                                    .get_or_start(&workspace_root, &file_path)
                                     .await
-                                    .map(|()| serde_json::Value::Null);
+                                {
+                                    Ok(_guard) => {
+                                        manager
+                                            .notify(
+                                                &workspace_root,
+                                                &file_path,
+                                                &method,
+                                                params,
+                                            )
+                                            .await
+                                            .map(|()| serde_json::Value::Null)
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 (method, res)
                             }
                             LspRequest::DidChange {
@@ -159,10 +192,23 @@ impl LspWorker {
                                     },
                                     "contentChanges": [{ "text": text }]
                                 });
-                                let res = manager
-                                    .notify(&workspace_root, &file_path, &method, params)
+                                let res = match manager
+                                    .get_or_start(&workspace_root, &file_path)
                                     .await
-                                    .map(|()| serde_json::Value::Null);
+                                {
+                                    Ok(_guard) => {
+                                        manager
+                                            .notify(
+                                                &workspace_root,
+                                                &file_path,
+                                                &method,
+                                                params,
+                                            )
+                                            .await
+                                            .map(|()| serde_json::Value::Null)
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 (method, res)
                             }
                             LspRequest::Hover {
@@ -176,9 +222,22 @@ impl LspWorker {
                                     "textDocument": { "uri": format!("file://{}", file_path.display()) },
                                     "position": { "line": line, "character": character }
                                 });
-                                let res = manager
-                                    .request(&workspace_root, &file_path, &method, params)
-                                    .await;
+                                let res = match manager
+                                    .get_or_start(&workspace_root, &file_path)
+                                    .await
+                                {
+                                    Ok(_guard) => {
+                                        manager
+                                            .request(
+                                                &workspace_root,
+                                                &file_path,
+                                                &method,
+                                                params,
+                                            )
+                                            .await
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 (method, res)
                             }
                             LspRequest::Complete {
@@ -192,9 +251,22 @@ impl LspWorker {
                                     "textDocument": { "uri": format!("file://{}", file_path.display()) },
                                     "position": { "line": line, "character": character }
                                 });
-                                let res = manager
-                                    .request(&workspace_root, &file_path, &method, params)
-                                    .await;
+                                let res = match manager
+                                    .get_or_start(&workspace_root, &file_path)
+                                    .await
+                                {
+                                    Ok(_guard) => {
+                                        manager
+                                            .request(
+                                                &workspace_root,
+                                                &file_path,
+                                                &method,
+                                                params,
+                                            )
+                                            .await
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 (method, res)
                             }
                             LspRequest::Definition {
@@ -208,9 +280,22 @@ impl LspWorker {
                                     "textDocument": { "uri": format!("file://{}", file_path.display()) },
                                     "position": { "line": line, "character": character }
                                 });
-                                let res = manager
-                                    .request(&workspace_root, &file_path, &method, params)
-                                    .await;
+                                let res = match manager
+                                    .get_or_start(&workspace_root, &file_path)
+                                    .await
+                                {
+                                    Ok(_guard) => {
+                                        manager
+                                            .request(
+                                                &workspace_root,
+                                                &file_path,
+                                                &method,
+                                                params,
+                                            )
+                                            .await
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 (method, res)
                             }
                             LspRequest::References {
@@ -224,9 +309,22 @@ impl LspWorker {
                                     "textDocument": { "uri": format!("file://{}", file_path.display()) },
                                     "position": { "line": line, "character": character }
                                 });
-                                let res = manager
-                                    .request(&workspace_root, &file_path, &method, params)
-                                    .await;
+                                let res = match manager
+                                    .get_or_start(&workspace_root, &file_path)
+                                    .await
+                                {
+                                    Ok(_guard) => {
+                                        manager
+                                            .request(
+                                                &workspace_root,
+                                                &file_path,
+                                                &method,
+                                                params,
+                                            )
+                                            .await
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 (method, res)
                             }
                             LspRequest::DocumentSymbols {
@@ -237,9 +335,22 @@ impl LspWorker {
                                 let params = serde_json::json!({
                                     "textDocument": { "uri": format!("file://{}", file_path.display()) }
                                 });
-                                let res = manager
-                                    .request(&workspace_root, &file_path, &method, params)
-                                    .await;
+                                let res = match manager
+                                    .get_or_start(&workspace_root, &file_path)
+                                    .await
+                                {
+                                    Ok(_guard) => {
+                                        manager
+                                            .request(
+                                                &workspace_root,
+                                                &file_path,
+                                                &method,
+                                                params,
+                                            )
+                                            .await
+                                    }
+                                    Err(e) => Err(e),
+                                };
                                 (method, res)
                             }
                               LspRequest::CodeAction {
@@ -575,5 +686,55 @@ impl LspWorker {
 impl Default for LspWorker {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The whole notification chain against a real rust-analyzer: open a
+    /// crate with a type error and wait for the server's publishDiagnostics
+    /// to reach the polled result channel. Before this test existed the
+    /// chain died twice over: nothing ever called get_or_start, so no server
+    /// spawned, and the handshake never sent `initialized`, so the server
+    /// that did spawn killed itself.
+    #[test]
+    fn publish_diagnostics_reaches_the_gui_channel() {
+        let dir = std::env::temp_dir().join(format!("ocelot-lsp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"diag\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "fn main() {\n    let x: i32 = \"not a number\";\n    println!(\"{x}\");\n}\n",
+        )
+        .unwrap();
+        let source = std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
+
+        let worker = LspWorker::new();
+        worker.did_open(
+            dir.clone(),
+            dir.join("src/main.rs"),
+            "rust".to_string(),
+            source,
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        let mut seen: Vec<String> = Vec::new();
+        while std::time::Instant::now() < deadline {
+            for result in worker.poll_results() {
+                seen.push(result.method.clone());
+                if result.method == "textDocument/publishDiagnostics" {
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        panic!("no publishDiagnostics within 45s; saw methods: {seen:?}");
     }
 }

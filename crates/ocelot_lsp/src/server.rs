@@ -103,6 +103,21 @@ pub struct ServerManager {
 }
 
 impl ServerManager {
+    /// Drain every session's server notifications so the worker can forward
+    /// them to the GUI on the same channel as request results.
+    pub fn drain_notifications(&self) -> Vec<(String, Option<serde_json::Value>)> {
+        let mut out = Vec::new();
+        // A contended lock just skips this tick: notifications wait at most
+        // one interval, and a synchronous drain must never block a worker.
+        let Ok(mut sessions) = self.sessions.try_lock() else {
+            return out;
+        };
+        for session in sessions.values_mut() {
+            out.extend(session.client.take_notifications());
+        }
+        out
+    }
+
     /// Create a manager from a registry.
     pub fn new(registry: ServerRegistry) -> Self {
         Self {
@@ -179,6 +194,12 @@ impl ServerManager {
         };
 
         let _result = client.initialize(params).await?;
+        // The handshake is not done at initialize: the server waits for the
+        // client's `initialized` notification before it will take document
+        // sync, and rust-analyzer kills itself when it arrives out of order.
+        client
+            .notify("initialized", serde_json::json!({}))
+            .map_err(ServerManagerError::InitializeFailed)?;
 
         let mut sessions = self.sessions.lock().await;
         if sessions.contains_key(&key) {

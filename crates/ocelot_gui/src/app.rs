@@ -279,6 +279,13 @@ impl PanelTab {
 pub struct Problem {
     pub source: String,
     pub message: String,
+    /// 1 error, 2 warning, 3 info, 4 hint.
+    pub severity: u8,
+    /// Zero-based line and columns when the reporter gave a position, which
+    /// is what turns a Problems row into a jump and a squiggle.
+    pub line: Option<usize>,
+    pub col: Option<usize>,
+    pub end_col: Option<usize>,
 }
 
 /// The outcome of one workspace task run.
@@ -373,6 +380,46 @@ fn merge_stream_lines(stdout: &[u8], stderr: &[u8]) -> Vec<String> {
             .map(|l| l.to_string()),
     );
     lines
+}
+
+/// Parse one `textDocument/publishDiagnostics` params document into the
+/// Problems rows it describes. A payload we cannot read is simply ignored:
+/// a broken diagnostic must not take the editor down.
+fn parse_diagnostics(data: &str) -> Option<(std::path::PathBuf, Vec<Problem>)> {
+    let value: serde_json::Value = serde_json::from_str(data).ok()?;
+    let uri = value.get("uri")?.as_str()?;
+    let path = OcelotApp::uri_to_path(uri)?;
+    let items = value.get("diagnostics")?.as_array()?;
+    let problems = items
+        .iter()
+        .filter_map(|d| {
+            let range = d.get("range")?;
+            let start = range.get("start")?;
+            let end = range.get("end")?;
+            Some(Problem {
+                source: path.display().to_string(),
+                message: d
+                    .get("message")
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("unreported problem")
+                    .to_string(),
+                severity: d.get("severity").and_then(|s| s.as_u64()).unwrap_or(1) as u8,
+                line: start
+                    .get("line")
+                    .and_then(|l| l.as_u64())
+                    .map(|l| l as usize),
+                col: start
+                    .get("character")
+                    .and_then(|c| c.as_u64())
+                    .map(|c| c as usize),
+                end_col: end
+                    .get("character")
+                    .and_then(|c| c.as_u64())
+                    .map(|c| c as usize),
+            })
+        })
+        .collect();
+    Some((path, problems))
 }
 
 /// Fetch Ocelot's catalog, the same JSON the website marketplace renders.
@@ -1227,6 +1274,10 @@ impl OcelotApp {
                     }
                     _ => {}
                 }
+            } else if result.method == "textDocument/publishDiagnostics" {
+                if let Some(data) = &result.data {
+                    self.ingest_diagnostics(data);
+                }
             } else if result.method == "textDocument/formatting"
                 || result.method == "textDocument/rangeFormatting"
             {
@@ -1892,17 +1943,128 @@ impl OcelotApp {
             ui.label("No problems have been detected in the workspace.");
             return;
         }
+        let problems = self.problems.clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for problem in &self.problems {
+            for problem in &problems {
+                let color = match problem.severity {
+                    1 => egui::Color32::from_rgb(240, 90, 90),
+                    2 => egui::Color32::from_rgb(255, 180, 60),
+                    _ => egui::Color32::from_rgb(90, 160, 240),
+                };
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(icons::ALERT_TRIANGLE.to_string())
-                            .color(egui::Color32::from_rgb(255, 180, 60)),
+                    ui.label(egui::RichText::new(icons::ALERT_TRIANGLE.to_string()).color(color));
+                    let prefix = match (problem.line, problem.col) {
+                        (Some(line), Some(col)) => {
+                            format!("{}:{}:{} ", problem.source, line + 1, col + 1)
+                        }
+                        _ => format!("{} ", problem.source),
+                    };
+                    let row = ui.label(
+                        egui::RichText::new(format!("{prefix}{}", problem.message)).size(12.0),
                     );
-                    ui.label(format!("{}: {}", problem.source, problem.message));
+                    if problem.line.is_some() && problem.col.is_some() && row.clicked() {
+                        let path = std::path::PathBuf::from(&problem.source);
+                        if self.file_path.as_deref() != Some(path.as_path()) {
+                            self.open_path(path.clone());
+                        }
+                        self.pending_goto = Some(ocelot_core::Position {
+                            line: problem.line.unwrap_or(0),
+                            column: problem.col.unwrap_or(0),
+                        });
+                    }
                 });
             }
         });
+    }
+
+    /// Fold one `textDocument/publishDiagnostics` payload into the Problems
+    /// list: a file's diagnostics replace whatever it reported last time, so
+    /// fixing code clears its own rows.
+    fn ingest_diagnostics(&mut self, data: &str) {
+        let Some((path, items)) = parse_diagnostics(data) else {
+            return;
+        };
+        let source = path.display().to_string();
+        self.problems.retain(|p| p.source != source);
+        self.problems.extend(items);
+        if self.problems.len() > 200 {
+            let overflow = self.problems.len() - 200;
+            self.problems.drain(..overflow);
+        }
+    }
+
+    /// Underline each error and warning of the pane's file with a
+    /// severity-colored line under the offending span, the way VS Code's
+    /// squiggles land. Rows are mapped with monospace advances; a wrapped
+    /// line's squiggle lands on its first row rather than chasing the wrap.
+    fn paint_diagnostics(
+        &self,
+        ui: &egui::Ui,
+        output: &egui::widgets::text_edit::TextEditOutput,
+        pane_index: usize,
+    ) {
+        let Some((path, _)) = self.open_files.get(self.panes[pane_index].tab_index) else {
+            return;
+        };
+        let source = path.display().to_string();
+        let cw = ui.fonts(|f| {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
+                "0123456789",
+                0.0,
+                egui::TextFormat {
+                    font_id: egui::FontId::monospace(self.settings.font_size),
+                    ..Default::default()
+                },
+            );
+            f.layout_job(job).size().x / 10.0
+        });
+        if cw <= 0.0 {
+            return;
+        }
+        let text = self.buffer.text();
+        let wrap = ui.available_width().max(1.0);
+        let mut row_of: Vec<usize> = Vec::with_capacity(text.lines().count() + 1);
+        let mut row = 0usize;
+        for line in text.lines() {
+            row_of.push(row);
+            let need = ((line.chars().count() as f32 * cw) / wrap).ceil() as usize;
+            row += need.max(1);
+        }
+        row_of.push(row);
+        let rows = &output.galley.rows;
+        let clip = output.text_clip_rect;
+        let paint = ui.painter();
+        for problem in &self.problems {
+            if problem.source != source || problem.severity > 2 {
+                continue;
+            }
+            let (Some(line), Some(col)) = (problem.line, problem.col) else {
+                continue;
+            };
+            if line >= row_of.len() - 1 {
+                continue;
+            }
+            let Some(galley_row) = rows.get(row_of[line]) else {
+                continue;
+            };
+            let y = output.galley_pos.y + galley_row.rect.max.y;
+            let left = output.galley_pos.x;
+            let x0 = left + (col as f32 * cw).floor();
+            let x1 = (left
+                + (problem.end_col.unwrap_or(col + 1) as f32 * cw).max(col as f32 * cw + cw))
+            .min(left + galley_row.rect.max.x);
+            let rect = egui::Rect::from_min_max(egui::pos2(x0, y - 1.5), egui::pos2(x1, y + 0.5));
+            if !clip.intersects(rect) {
+                continue;
+            }
+            let color = if problem.severity == 1 {
+                egui::Color32::from_rgb(240, 90, 90)
+            } else {
+                egui::Color32::from_rgb(255, 180, 60)
+            };
+            paint.rect_filled(rect, 0.0, color);
+        }
     }
 
     /// The Output tab: the lines the app has written to its log stream.
@@ -2137,6 +2299,7 @@ impl OcelotApp {
                     .font(egui::TextStyle::Monospace)
                     .layouter(&mut layouter)
                     .show(ui);
+                self.paint_diagnostics(ui, &output, pane_index);
                 if pane_index == self.active_pane {
                     if let Some(rect) = self.apply_pending_outline_jump(&output) {
                         ui.scroll_to_rect(rect, Some(egui::Align::Min));
@@ -3113,7 +3276,14 @@ impl OcelotApp {
     /// Renders a VS Code-style command palette modal.
     /// Record a problem for the Problems panel, capped so a broken server cannot fill memory.
     fn push_problem(&mut self, source: String, message: String) {
-        self.problems.push(Problem { source, message });
+        self.problems.push(Problem {
+            source,
+            message,
+            severity: 2,
+            line: None,
+            col: None,
+            end_col: None,
+        });
         if self.problems.len() > 200 {
             self.problems.drain(..self.problems.len() - 200);
         }
@@ -4747,6 +4917,46 @@ impl OcelotApp {
                     } else if let Some(hit) = self.vscode_results.first().cloned() {
                         self.open_extension_detail_from_vsix(&hit);
                     }
+                }
+                _ => {}
+            },
+            "diagnostics" => match step {
+                0 => {
+                    // README.md: no language server claims it, so the injected
+                    // problems below are not overwritten by a real server's
+                    // empty report for the same file.
+                    if let Some(root) = self.workspace_root.clone() {
+                        let file = root.join("README.md");
+                        if file.is_file() {
+                            self.open_path(file);
+                        }
+                    }
+                }
+                1 => {
+                    if let Some(path) = self.file_path.clone() {
+                        let source = path.display().to_string();
+                        self.problems.retain(|p| p.source != source);
+                        self.problems.push(Problem {
+                            source: source.clone(),
+                            message: "expected `i32`, found `&str`".to_string(),
+                            severity: 1,
+                            line: Some(1),
+                            col: Some(2),
+                            end_col: Some(14),
+                        });
+                        self.problems.push(Problem {
+                            source,
+                            message: "unused variable: `x`".to_string(),
+                            severity: 2,
+                            line: Some(3),
+                            col: Some(0),
+                            end_col: Some(6),
+                        });
+                    }
+                }
+                2 => {
+                    self.show_panel = true;
+                    self.panel_tab = PanelTab::Problems;
                 }
                 _ => {}
             },
@@ -6782,6 +6992,36 @@ mod tests {
         });
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
+    }
+
+    /// A publishDiagnostics payload becomes positioned Problems rows, and a
+    /// second payload for the same file replaces the first: fixing code
+    /// clears its own rows without a restart.
+    #[test]
+    fn publish_diagnostics_replaces_per_file_rows() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let payload = serde_json::json!({
+            "uri": "file:///tmp/ocelot-diag-demo.rs",
+            "diagnostics": [{
+                "range": {
+                    "start": { "line": 3, "character": 4 },
+                    "end": { "line": 3, "character": 9 }
+                },
+                "severity": 1,
+                "message": "expected semicolon"
+            }]
+        });
+        app.ingest_diagnostics(&payload.to_string());
+        assert_eq!(app.problems.len(), 1);
+        assert_eq!(app.problems[0].message, "expected semicolon");
+        assert_eq!(app.problems[0].line, Some(3));
+        assert_eq!(app.problems[0].col, Some(4));
+        let cleared = serde_json::json!({
+            "uri": "file:///tmp/ocelot-diag-demo.rs",
+            "diagnostics": []
+        });
+        app.ingest_diagnostics(&cleared.to_string());
+        assert!(app.problems.is_empty());
     }
 
     /// Icon URLs derive from the `namespace.name` id, the same shape every
