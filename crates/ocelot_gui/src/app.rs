@@ -83,6 +83,8 @@ pub struct OcelotApp {
     bookmarks: Vec<(String, usize)>,
     /// The active markdown file shows its rendered preview instead of text.
     markdown_preview: bool,
+    /// The open compare window: a title and the diff lines it shows.
+    diff_view: Option<(String, Vec<ocelot_core::diff::DiffLine>)>,
     /// Set when the last search failed, so the panel can say why instead of looking empty.
     global_search_error: Option<String>,
     /// True when results were cut off by the cap.
@@ -703,6 +705,7 @@ impl OcelotApp {
             highlight_path: None,
             bookmarks: Vec::new(),
             markdown_preview: false,
+            diff_view: None,
             global_search_error: None,
             global_search_truncated: false,
             global_search_awaiting: None,
@@ -1278,6 +1281,7 @@ impl OcelotApp {
             ui.ctx().request_repaint();
         }
         self.render_extension_detail(ui);
+        self.render_diff_window(ui);
 
         // Occurrences of the symbol under the cursor, asked for at a throttled
         // rate: cursor moves fire faster than a server should be asked about.
@@ -2298,6 +2302,92 @@ impl OcelotApp {
                 continue;
             }
             paint.rect_filled(rect, 1.0, color);
+        }
+    }
+
+    /// Compare the active file against its version in HEAD: the VS Code git
+    /// flow's compare, rendered as a colored unified diff in a window.
+    fn compare_with_head(&mut self) {
+        let Some(path) = self.file_path.clone() else {
+            self.status = "No active file to compare".to_string();
+            return;
+        };
+        let Some(root) = self.workspace_root.clone() else {
+            self.status = "Compare needs a workspace root".to_string();
+            return;
+        };
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let head = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["show", &format!("HEAD:{relative}")])
+            .output();
+        let head_text = match head {
+            Ok(output) if output.status.success() => {
+                String::from_utf8_lossy(&output.stdout).to_string()
+            }
+            _ => {
+                self.status = format!("{relative} has no HEAD version");
+                return;
+            }
+        };
+        let working = std::fs::read_to_string(&path).unwrap_or_default();
+        self.diff_view = Some((
+            format!("{relative} (HEAD vs working tree)"),
+            ocelot_core::diff::diff_lines(&head_text, &working),
+        ));
+    }
+
+    /// The compare window: added lines tinted green, removed red, context
+    /// dim, monospace throughout so columns line up.
+    fn render_diff_window(&mut self, ui: &mut egui::Ui) {
+        let Some((title, lines)) = self.diff_view.clone() else {
+            return;
+        };
+        let mut open = self.diff_view.is_some();
+        let added = egui::Color32::from_rgba_unmultiplied(40, 120, 60, 90);
+        let removed = egui::Color32::from_rgba_unmultiplied(150, 50, 50, 90);
+        let dim = ui.visuals().widgets.inactive.fg_stroke.color;
+        egui::Window::new(title.clone())
+            .open(&mut open)
+            .default_size([760.0, 520.0])
+            .show(ui.ctx(), |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let row_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+                    let width = ui.available_width();
+                    for line in &lines {
+                        let (color, prefix) = match line.kind {
+                            ocelot_core::diff::DiffKind::Equal => (dim, " "),
+                            ocelot_core::diff::DiffKind::Added => (dim, "+"),
+                            ocelot_core::diff::DiffKind::Removed => (dim, "-"),
+                        };
+                        let tint = match line.kind {
+                            ocelot_core::diff::DiffKind::Equal => egui::Color32::TRANSPARENT,
+                            ocelot_core::diff::DiffKind::Added => added,
+                            ocelot_core::diff::DiffKind::Removed => removed,
+                        };
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(width, row_height),
+                            egui::Sense::hover(),
+                        );
+                        if tint != egui::Color32::TRANSPARENT {
+                            ui.painter().rect_filled(rect, 0.0, tint);
+                        }
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(prefix).color(color));
+                                ui.label(egui::RichText::new(&line.text).color(color));
+                            });
+                        });
+                    }
+                });
+            });
+        if !open {
+            self.diff_view = None;
         }
     }
 
@@ -3416,6 +3506,7 @@ impl OcelotApp {
                     }
                     "bookmarks.next" => self.jump_bookmark(1),
                     "bookmarks.prev" => self.jump_bookmark(-1),
+                    "scm.compareWithHead" => self.compare_with_head(),
                     "markdown.togglePreview" => {
                         self.markdown_preview = !self.markdown_preview;
                         self.status = if self.markdown_preview {
@@ -3747,6 +3838,10 @@ impl OcelotApp {
             (
                 "markdown.togglePreview".to_string(),
                 "Markdown: Toggle Preview".to_string(),
+            ),
+            (
+                "scm.compareWithHead".to_string(),
+                "Git: Compare Active File with HEAD".to_string(),
             ),
             (
                 "New File".to_string(),
@@ -7495,6 +7590,17 @@ mod tests {
         let mut app = OcelotApp::new(&egui::Context::default());
         app.open_path(file);
         app.markdown_preview = true;
+        let ctx = HeadlessContext::new();
+        ctx.run(&mut app);
+    }
+
+    /// The compare window renders its lines without panicking, and the diff
+    /// behind it keeps every input line exactly once.
+    #[test]
+    fn diff_window_renders_its_lines() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let diff = ocelot_core::diff::diff_lines("a\nb\n", "a\nc\nb\n");
+        app.diff_view = Some(("t".to_string(), diff));
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
     }

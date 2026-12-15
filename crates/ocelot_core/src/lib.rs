@@ -3,6 +3,7 @@
 pub mod brackets;
 pub mod buffer;
 pub mod cursor;
+pub mod diff;
 pub mod fold;
 pub mod fuzzy;
 pub mod keymap;
