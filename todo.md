@@ -653,8 +653,11 @@ Evidence gathered 2026-12-15:
   starve intermittently under some container runs (the scripted
   sequences sometimes stop after one phase); recordings re-run until the
   phases land.
-- Still queued from the feature list: markdown preview, side-by-side
-  diff view, git graph, call/type hierarchy.
+- Shipped from the feature list: markdown preview (palette command,
+  same-tab swap) and the HEAD-vs-working-tree diff window with a capped
+  LCS diff in ocelot_core. Still queued: git graph, call/type hierarchy
+  views, and a side-by-side (two-column) diff layout -- the current diff
+  is unified, which is the honest v1.
 
 Container story verified: `scripts/run-ocelot-container.sh` in web mode
 puts the editor on a virtual display, x11vnc shares it, and the noVNC
