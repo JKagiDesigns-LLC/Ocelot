@@ -3303,155 +3303,169 @@ impl OcelotApp {
                 self.render_markdown_preview(ui, pane_index);
                 return;
             }
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                if pane_index == self.active_pane {
-                    self.render_blame_gutter(ui);
-                }
-                let active_text = if let Some((_, b)) =
-                    self.open_files.get_mut(self.panes[pane_index].tab_index)
-                {
-                    b.text()
-                } else {
-                    self.buffer.text()
-                };
-                let mut text = active_text;
-                // Once per request (open, New File, tab click): hand the keyboard to the
-                // editor of the pane the app just pointed the user at.
-                let request_editor_focus = pane_index == self.active_pane && {
-                    let was = self.pending_editor_focus;
-                    self.pending_editor_focus = false;
-                    was
-                };
-                let prev_len = text.len();
-                let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
-                    self.syntax_layout_job(ui, string, wrap_width)
-                };
-                let output = egui::TextEdit::multiline(&mut text)
-                    // The goto/outline/reference jump helpers all patch cursor state
-                    // under `editor_text_edit_id()`; without an explicit id here the
-                    // widget carries an auto-id instead, those patches landed nowhere,
-                    // and every layout shift dropped the editor's focus and caret.
-                    .id(Self::editor_text_edit_id())
-                    .desired_width(f32::INFINITY)
-                    .font(egui::TextStyle::Monospace)
-                    .layouter(&mut layouter)
-                    .show(ui);
-                if request_editor_focus {
-                    output.response.request_focus();
-                } else if pane_index == self.active_pane
+            egui::ScrollArea::vertical()
+                .id_salt(("editor_scroll", pane_index))
+                .auto_shrink([false, false])
+                // Keep the caret in view immediately. With animation on, rapid Enter
+                // presses at the bottom chase a moving target and the caret visibly lags
+                // outside the viewport.
+                .animated(false)
+                .show(ui, |ui| {
+                    if pane_index == self.active_pane {
+                        self.render_blame_gutter(ui);
+                    }
+                    let active_text = if let Some((_, b)) =
+                        self.open_files.get_mut(self.panes[pane_index].tab_index)
+                    {
+                        b.text()
+                    } else {
+                        self.buffer.text()
+                    };
+                    let mut text = active_text;
+                    // Once per request (open, New File, tab click): hand the keyboard to the
+                    // editor of the pane the app just pointed the user at.
+                    let request_editor_focus = pane_index == self.active_pane && {
+                        let was = self.pending_editor_focus;
+                        self.pending_editor_focus = false;
+                        was
+                    };
+                    let prev_len = text.len();
+                    let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
+                        self.syntax_layout_job(ui, string, wrap_width)
+                    };
+                    let text_area = ui.available_size();
+                    let output = egui::TextEdit::multiline(&mut text)
+                        // The goto/outline/reference jump helpers all patch cursor state
+                        // under `editor_text_edit_id()`; without an explicit id here the
+                        // widget carries an auto-id instead, those patches landed nowhere,
+                        // and every layout shift dropped the editor's focus and caret.
+                        .id(Self::editor_text_edit_id())
+                        .desired_width(f32::INFINITY)
+                        // Fill the pane even for a two-line file: the frame, background and
+                        // click/focus target should span the whole editor viewport, not hug
+                        // the last line. The scroll area still grows once text exceeds it.
+                        .min_size(egui::vec2(0.0, text_area.y.max(0.0)))
+                        .font(egui::TextStyle::Monospace)
+                        .layouter(&mut layouter)
+                        .show(ui);
+                    if request_editor_focus {
+                        output.response.request_focus();
+                    } else if pane_index == self.active_pane
                     && self.editor_keep_claim
                     // Re-claim after Escape only while no dialog owns the keyboard:
                     // a modal's own text field is the correct focus target for its keys.
                     && !self.any_modal_open()
                     && ui.input(|i| i.key_pressed(egui::Key::Escape))
-                {
-                    // Escape frame: egui already released the editor's focus in
-                    // `begin_pass` (its filter excludes Escape). Re-take it; anything
-                    // else that wanted this Escape (modals, the name box) has already
-                    // acted during its own draw earlier in this frame.
-                    output.response.request_focus();
-                }
-                if pane_index == self.active_pane {
-                    self.editor_keep_claim = output.response.has_focus();
-                }
-                self.paint_diagnostics(ui, &output, pane_index);
-                self.paint_occurrence_highlights(ui, &output, pane_index);
-                self.paint_bookmarks(ui, &output, pane_index);
-                if pane_index == self.active_pane {
-                    if let Some(rect) = self.apply_pending_outline_jump(&output) {
-                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
-                    }
-                    if let Some(rect) = self.apply_pending_goto_jump(&output) {
-                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
-                    }
-                    if let Some(rect) = self.apply_pending_reference_jump(&output) {
-                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
-                    }
-                }
-                if text.len() != prev_len || output.response.changed() {
-                    let new_buffer = Buffer::new(text);
-                    if let Some((path, b)) =
-                        self.open_files.get_mut(self.panes[pane_index].tab_index)
                     {
-                        let path = path.clone();
-                        *b = new_buffer.clone();
-                        self.highlight_cache.remove(&path);
-                        self.request_highlight(path);
+                        // Escape frame: egui already released the editor's focus in
+                        // `begin_pass` (its filter excludes Escape). Re-take it; anything
+                        // else that wanted this Escape (modals, the name box) has already
+                        // acted during its own draw earlier in this frame.
+                        output.response.request_focus();
                     }
                     if pane_index == self.active_pane {
-                        self.buffer = new_buffer.clone();
+                        self.editor_keep_claim = output.response.has_focus();
                     }
-                    self.find_current = 0;
-                }
-                if pane_index == self.active_pane {
-                    for result in self.lsp_worker.poll_results() {
-                        if result.method == "textDocument/hover" {
-                            self.hover_text = result.data;
-                        } else if result.method == "textDocument/completion" {
-                            if let Some(data) = result.data.as_ref() {
-                                let parsed = serde_json::from_str::<serde_json::Value>(data)
-                                    .map(|v| CompletionItem::from_lsp_result(&v))
-                                    .unwrap_or_default();
-                                self.completion_items = parsed;
-                            } else {
-                                self.completion_items.clear();
-                            }
-                        } else if let Some(err) = result.error {
-                            // Problems panel, not the status bar: an async LSP error can
-                            // arrive in the same frame as a user action's confirmation
-                            // ("Created …", "Saved …") and silently overwrite it — exactly
-                            // what made file creation look like it had failed.
-                            self.push_problem("Language server".to_string(), err);
+                    self.paint_diagnostics(ui, &output, pane_index);
+                    self.paint_occurrence_highlights(ui, &output, pane_index);
+                    self.paint_bookmarks(ui, &output, pane_index);
+                    if pane_index == self.active_pane {
+                        if let Some(rect) = self.apply_pending_outline_jump(&output) {
+                            ui.scroll_to_rect(rect, Some(egui::Align::Min));
+                        }
+                        if let Some(rect) = self.apply_pending_goto_jump(&output) {
+                            ui.scroll_to_rect(rect, Some(egui::Align::Min));
+                        }
+                        if let Some(rect) = self.apply_pending_reference_jump(&output) {
+                            ui.scroll_to_rect(rect, Some(egui::Align::Min));
                         }
                     }
-                    if let Some(hover) = &self.hover_text {
-                        egui::show_tooltip_at_pointer(
-                            ui.ctx(),
-                            ui.layer_id(),
-                            egui::Id::new("hover_tooltip"),
-                            |ui| {
-                                ui.label(hover);
-                            },
+                    if text.len() != prev_len || output.response.changed() {
+                        let new_buffer = Buffer::new(text);
+                        if let Some((path, b)) =
+                            self.open_files.get_mut(self.panes[pane_index].tab_index)
+                        {
+                            let path = path.clone();
+                            *b = new_buffer.clone();
+                            self.highlight_cache.remove(&path);
+                            self.request_highlight(path);
+                        }
+                        if pane_index == self.active_pane {
+                            self.buffer = new_buffer.clone();
+                        }
+                        self.find_current = 0;
+                    }
+                    if pane_index == self.active_pane {
+                        for result in self.lsp_worker.poll_results() {
+                            if result.method == "textDocument/hover" {
+                                self.hover_text = result.data;
+                            } else if result.method == "textDocument/completion" {
+                                if let Some(data) = result.data.as_ref() {
+                                    let parsed = serde_json::from_str::<serde_json::Value>(data)
+                                        .map(|v| CompletionItem::from_lsp_result(&v))
+                                        .unwrap_or_default();
+                                    self.completion_items = parsed;
+                                } else {
+                                    self.completion_items.clear();
+                                }
+                            } else if let Some(err) = result.error {
+                                // Problems panel, not the status bar: an async LSP error can
+                                // arrive in the same frame as a user action's confirmation
+                                // ("Created …", "Saved …") and silently overwrite it — exactly
+                                // what made file creation look like it had failed.
+                                self.push_problem("Language server".to_string(), err);
+                            }
+                        }
+                        if let Some(hover) = &self.hover_text {
+                            egui::show_tooltip_at_pointer(
+                                ui.ctx(),
+                                ui.layer_id(),
+                                egui::Id::new("hover_tooltip"),
+                                |ui| {
+                                    ui.label(hover);
+                                },
+                            );
+                        }
+                        if !self.completion_items.is_empty() {
+                            let items: Vec<CompletionItem> = self.completion_items.clone();
+                            egui::Window::new("Completions")
+                                .collapsible(false)
+                                .movable(false)
+                                .anchor(egui::Align2::LEFT_TOP, egui::vec2(0.0, 24.0))
+                                .show(ui.ctx(), |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .max_height(200.0)
+                                        .show(ui, |ui| {
+                                            for item in items {
+                                                let label = item
+                                                    .detail
+                                                    .as_ref()
+                                                    .map(|d| format!("{} -- {}", item.label, d))
+                                                    .unwrap_or_else(|| item.label.clone());
+                                                if ui.selectable_label(false, label).clicked() {
+                                                    let label = item.label.clone();
+                                                    self.insert_completion_at_cursor(&label);
+                                                    self.status = format!(
+                                                        "Inserted completion: {}",
+                                                        item.label
+                                                    );
+                                                }
+                                            }
+                                        });
+                                });
+                        }
+                    }
+                    if !self.ai_suggestion.is_empty()
+                        && !self.ai_pending
+                        && pane_index == self.active_pane
+                    {
+                        ui.label(
+                            egui::RichText::new(&self.ai_suggestion)
+                                .monospace()
+                                .color(egui::Color32::GRAY),
                         );
                     }
-                    if !self.completion_items.is_empty() {
-                        let items: Vec<CompletionItem> = self.completion_items.clone();
-                        egui::Window::new("Completions")
-                            .collapsible(false)
-                            .movable(false)
-                            .anchor(egui::Align2::LEFT_TOP, egui::vec2(0.0, 24.0))
-                            .show(ui.ctx(), |ui| {
-                                egui::ScrollArea::vertical()
-                                    .max_height(200.0)
-                                    .show(ui, |ui| {
-                                        for item in items {
-                                            let label = item
-                                                .detail
-                                                .as_ref()
-                                                .map(|d| format!("{} -- {}", item.label, d))
-                                                .unwrap_or_else(|| item.label.clone());
-                                            if ui.selectable_label(false, label).clicked() {
-                                                let label = item.label.clone();
-                                                self.insert_completion_at_cursor(&label);
-                                                self.status =
-                                                    format!("Inserted completion: {}", item.label);
-                                            }
-                                        }
-                                    });
-                            });
-                    }
-                }
-                if !self.ai_suggestion.is_empty()
-                    && !self.ai_pending
-                    && pane_index == self.active_pane
-                {
-                    ui.label(
-                        egui::RichText::new(&self.ai_suggestion)
-                            .monospace()
-                            .color(egui::Color32::GRAY),
-                    );
-                }
-            });
+                });
         });
     }
 
@@ -3463,6 +3477,7 @@ impl OcelotApp {
         // vertical column unless capped: uncapped it ate the whole pane and
         // left the editor a few pixels (observed as a two-line editor view).
         egui::ScrollArea::horizontal()
+            .id_salt(("tab_bar_scroll", pane_index))
             .max_height(34.0)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -3584,6 +3599,7 @@ impl OcelotApp {
         // because it sits above the editor in the same column, the editor was
         // left a sliver of a line (observed as "only the first line shows").
         egui::ScrollArea::vertical()
+            .id_salt(("fold_gutter_scroll", pane_index))
             .max_height(line_height * 3.0)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -5477,6 +5493,7 @@ impl OcelotApp {
         // wrap this strip down over the editor and squeeze it to a few lines.
         let line_height = ui.text_style_height(&egui::TextStyle::Body);
         egui::ScrollArea::vertical()
+            .id_salt("code_lenses_scroll")
             .max_height(line_height * 3.0)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -7959,7 +7976,12 @@ impl OcelotApp {
     }
 
     fn render_pane_with_minimap(&mut self, ui: &mut egui::Ui, pane_index: usize) {
-        ui.horizontal(|ui| {
+        // `horizontal_top`, not `horizontal`: the latter sizes its child to one interact
+        // row (~18 px) because it assumes a single line of widgets. Wrapping the whole
+        // pane in it capped the editor viewport — tabs, breadcrumbs and gutter overflowed
+        // the 18 px, leaving a sliver of scroll area clipped to a few lines. `horizontal_top`
+        // takes the full available height so the editor fills the pane.
+        ui.horizontal_top(|ui| {
             let available = ui.available_size();
             let minimap_width = 80.0;
             let editor_width = available.x - minimap_width - 8.0;
@@ -9373,6 +9395,133 @@ mod tests {
         assert!(
             painted.contains("line 0001") && painted.contains("line 1000"),
             "the 1000-line document must paint; editor may have scrolled/clipped sections"
+        );
+    }
+
+    /// The painted geometry that decides whether the editor is actually usable:
+    /// the clip rect of the text galley, where the galley starts, and every painted
+    /// vertical caret segment (with its clip rect).
+    struct EditorPaint {
+        text_clip: Option<egui::Rect>,
+        galley_y: Option<f32>,
+        carets: Vec<(egui::Rect, egui::Rect)>,
+    }
+
+    fn sample_editor_paint(out: &egui::FullOutput) -> EditorPaint {
+        fn walk(s: &egui::epaint::Shape, clip: egui::Rect, p: &mut EditorPaint) {
+            match s {
+                egui::epaint::Shape::Text(t) => {
+                    if t.galley.text().starts_with("line 0") {
+                        p.text_clip = Some(clip);
+                        p.galley_y = Some(t.pos.y);
+                    }
+                }
+                egui::epaint::Shape::LineSegment { points, .. }
+                    if points[0].x == points[1].x
+                        && (points[1].y - points[0].y).abs() >= 8.0
+                        && clip.height() > 200.0 =>
+                {
+                    let r = egui::Rect::from_points(&[points[0], points[1]]);
+                    p.carets.push((r, clip));
+                }
+                egui::epaint::Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, clip, p);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut p = EditorPaint {
+            text_clip: None,
+            galley_y: None,
+            carets: Vec::new(),
+        };
+        for c in &out.shapes {
+            walk(&c.shape, c.clip_rect, &mut p);
+        }
+        p
+    }
+
+    fn caret_is_visible(rect: egui::Rect, clip: egui::Rect) -> bool {
+        // The caret is one pixel wider than its clip in egui (`text_clip_rect.expand(1)`
+        // plus the stroke), so allow a 2 px grace on the vertical ends.
+        clip.top() - 2.0 <= rect.top() && rect.bottom() <= clip.bottom() + 2.0
+    }
+
+    #[test]
+    fn e2e_editor_viewport_fills_the_pane() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        let mut content = String::new();
+        for i in 0..5 {
+            content.push_str(&format!("line {i}\n"));
+        }
+        open_temp_source(&mut app, "short.txt", &content);
+        let out = ctx.pump(&mut app, vec![]);
+        let paint = sample_editor_paint(&out);
+        let clip = paint.text_clip.expect("editor text must paint");
+        assert!(
+            clip.height() > 450.0,
+            "the editor viewport must fill the pane (not hug a five-line file); got {clip:?}"
+        );
+    }
+
+    #[test]
+    fn e2e_enter_past_the_bottom_keeps_the_caret_visible() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        let mut content = String::new();
+        for i in 0..5 {
+            content.push_str(&format!("line {i}\n"));
+        }
+        open_temp_source(&mut app, "bottom_enter.txt", &content);
+        let first = ctx.pump(&mut app, vec![]);
+        let first_paint = sample_editor_paint(&first);
+        let galley_y_before = first_paint.galley_y.expect("initial galley");
+
+        let enter = || {
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                modifiers: egui::Modifiers::NONE,
+                pressed: true,
+                repeat: false,
+            }]
+        };
+        // More than a full viewport's worth of new lines, so the carets starts at the
+        // top and must keep scrolling down to stay visible.
+        for step in 1..=45 {
+            // The frame that processes Enter paints with the previous scroll offset,
+            // then updates the scroll offset; the follow-up frame (which egui requests
+            // automatically) shows the caret in view.
+            let _ = ctx.pump(&mut app, enter());
+            let out = ctx.pump(&mut app, vec![]);
+            let paint = sample_editor_paint(&out);
+            let clip = paint.text_clip.expect("editor text clip");
+            let caret = paint
+                .carets
+                .iter()
+                .find(|(r, _)| clip.x_range().contains(r.center().x) && r.intersects(clip))
+                .expect("editor caret must be painted inside the editor columns");
+            assert!(
+                caret_is_visible(caret.0, caret.1),
+                "caret left the viewport after Enter {step}: caret {:?} clip {:?}",
+                caret.0,
+                caret.1
+            );
+        }
+        let last = ctx.pump(&mut app, vec![]);
+        let last_paint = sample_editor_paint(&last);
+        let galley_y_after = last_paint.galley_y.expect("final galley");
+        assert!(
+            galley_y_after < galley_y_before,
+            "the document must scroll up once typing passes the bottom ({galley_y_before} -> {galley_y_after})"
+        );
+        assert!(
+            app.buffer.len_lines() >= 50,
+            "all Enter presses must land in the buffer; got {} lines",
+            app.buffer.len_lines()
         );
     }
 }

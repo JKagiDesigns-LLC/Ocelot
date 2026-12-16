@@ -741,3 +741,27 @@ port.
 - NOTE: ~/.local/bin/ocelot was a Dec 14 20:55 binary -- it predates
   the fold-strip starvation fix (66e5554, the other "can't scroll the
   editor" report). Rebuilt and reinstalled from current HEAD.
+
+## Status 2026-12-16 (viewport follow-up)
+
+- The editor viewport was only a sliver tall: `render_pane_with_minimap`
+  wrapped the whole pane in `ui.horizontal`, which egui sizes to one
+  interact row (~18 px). The central panel had 644 px; the pane got 18,
+  the tabs/breadcrumbs/fold strip overflowed it, and the editor clip was
+  squeezed to ~70 px. Switched to `ui.horizontal_top` (full available
+  height), and made the editor ScrollArea non-shrinking with a TextEdit
+  `min_size` of the viewport height so the frame, background and click
+  target fill the pane even for a two-line file.
+- Enter at the bottom still pushed the caret out of view permanently:
+  the editor ScrollArea shared its auto id with the tab strip, code-lens
+  strip and fold gutter in the same vertical Ui. Each frame the earlier
+  siblings stored their own state (offset 0) under that id, and the
+  editor then loaded it before its own draw, resetting the scroll to the
+  top. The pane ScrollAreas now have stable per-pane `id_salt`s, and the
+  editor scroll is `.animated(false)` so `scroll_to_rect` brings the
+  caret into view on the next frame instead of chasing an animation.
+- Regression tests: `e2e_editor_viewport_fills_the_pane` asserts the
+  painted editor clip exceeds 450 px for a five-line file at 720p;
+  `e2e_enter_past_the_bottom_keeps_the_caret_visible` presses Enter 45
+  times at the viewport edge and asserts the painted caret stays inside
+  its clip on every settled frame and that the galley scrolled.
