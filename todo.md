@@ -765,3 +765,27 @@ port.
   `e2e_enter_past_the_bottom_keeps_the_caret_visible` presses Enter 45
   times at the viewport edge and asserts the painted caret stays inside
   its clip on every settled frame and that the galley scrolled.
+
+## Status 2026-12-16 (self-hosted Linux runners on macmini)
+
+- User pointed out the pipeline was still using GitLab.com shared runners
+  (`k8s.saas-linux-small-amd64`) for all Linux jobs; only `test-macos`
+  was hitting macmini. Registered two more project runners on macmini
+  (IDs 61605913 and 61605914, `ocelot-macmini-linux-1/2`) using the
+  Docker executor over Colima (`unix:///Users/josh/.colima/default/docker.sock`),
+  tags `linux,docker,macmini`, `limit = 1`, 2 CPUs / 3 GB per container,
+  `if-not-present` pulls. Existing macos shell runner 61427045 stays.
+- Fixed the macmini LaunchAgent: the plist still pointed at
+  `/home/josh/bin/gitlab-runner` (does not exist on macOS), so launchd
+  failed 16k times with exit 78 while a manually detached process served
+  jobs. Switched to `/Users/josh/...`, added HOME/PATH/DOCKER_HOST, and
+  it is now running under launchd (`state = running`). Config is chmod
+  600 and global `concurrent = 3` with per-runner `limit = 1`.
+- Disabled project shared runners via API (`shared_runners_enabled =
+  false`). Every CI job now has a tag: Linux jobs `linux` (macmini Docker
+  arm64 runners), `test-macos` `macos` (macmini shell), and
+  `package-linux` `dockge` (existing x86_64 self-hosted runner) so the
+  published Linux x64 artifact is not built/mislabelled from arm64.
+  `security` picks the gitleaks asset matching `uname -m` (arm64 runners).
+- Next pipeline should show every job on a self-hosted runner, none on
+  GitLab SaaS shared runners.

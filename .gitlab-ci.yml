@@ -1,14 +1,15 @@
 # Ocelot pipeline: quality gates (format, lint, test, security), packaging, and GitHub mirror.
-# Local pre-commit hooks already enforce the same checks; CI just repeats them in
-# a clean container, builds installers, and mirrors the default branch to GitHub.
+# Local pre-commit hooks already enforce the same checks; CI just repeats them on
+# the self-hosted runners in the project so the pipelines run on our own machines
+# instead of GitLab.com's shared runner pool.
 #
-# Cross-platform shared runners:
-#   GitLab.com provides `saas-windows-medium-amd64` and `saas-macos-medium-m1`
-#   shared runner tags, but they may be disabled or rate-limited for a namespace.
-#   The Windows/macOS jobs below are marked `allow_failure: true` so an
-#   unavailable runner does not block the Linux test stage or the GitHub mirror.
-#   If your project does not have access, enable shared runners in
-#   Settings > CI/CD > Runners, or remove these jobs.
+# Runner layout (project shared runners are disabled):
+#   - `linux` jobs run on the Docker runners on macmini (tags: linux, docker, macmini)
+#   - `macos` runs the shell runner on macmini
+#   - `package-linux` stays on the existing x86_64 `dockge` runner, because the
+#     published Linux download is an x86_64 build and macmini is arm64. Pinning
+#     it here keeps the artifact genuinely x86_64 instead of mislabelling an
+#     arm64 binary.
 stages:
   - test
   - package
@@ -16,6 +17,8 @@ stages:
 
 format:
   stage: test
+  tags:
+    - linux
   image: rust:1-bookworm
   before_script:
     - rustup component add rustfmt
@@ -24,6 +27,8 @@ format:
 
 lint:
   stage: test
+  tags:
+    - linux
   image: rust:1-bookworm
   before_script:
     - rustup component add clippy
@@ -32,6 +37,8 @@ lint:
 
 test:
   stage: test
+  tags:
+    - linux
   image: rust:1-bookworm
   before_script:
     # The rust image ships rustup's proxy stub for rust-analyzer but not the
@@ -45,6 +52,8 @@ test:
 
 e2e-screenshot:
   stage: test
+  tags:
+    - linux
   image: rust:1-bookworm
   needs: [format, lint]
   variables:
@@ -58,10 +67,18 @@ e2e-screenshot:
 
 security:
   stage: test
+  tags:
+    - linux
   image: rust:1-bookworm
   before_script:
     - apt-get update -qq && apt-get install -y -qq git > /dev/null
-    - curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz | tar -xz -C /usr/local/bin gitleaks
+    - |
+      case "$(uname -m)" in
+        x86_64) GL_ARCH=x64 ;;
+        aarch64|arm64) GL_ARCH=arm64 ;;
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+      esac
+      curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_${GL_ARCH}.tar.gz" | tar -xz -C /usr/local/bin gitleaks
     - cargo install cargo-audit --locked
   script:
     - gitleaks detect --no-git --source . --verbose
@@ -96,6 +113,8 @@ test-macos:
 
 package-linux:
   stage: package
+  tags:
+    - dockge
   image: rust:1-bookworm
   needs: [format, lint, test, security]
   script:
@@ -117,6 +136,8 @@ package-linux:
 # a masked + protected CI/CD variable (Settings > CI/CD > Variables).
 github-mirror:
   stage: deploy
+  tags:
+    - linux
   image: alpine:3.20
   needs: [package-linux]
   variables:
@@ -154,6 +175,8 @@ github-mirror:
 # release.yml), so both hosts agree on what "latest" means for a given commit.
 gitlab-release:
   stage: deploy
+  tags:
+    - linux
   image: alpine:3.20
   needs:
     - job: package-linux
