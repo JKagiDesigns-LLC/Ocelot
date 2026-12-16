@@ -33,6 +33,13 @@ lint:
 test:
   stage: test
   image: rust:1-bookworm
+  before_script:
+    # The rust image ships rustup's proxy stub for rust-analyzer but not the
+    # binary itself, so `which` succeeds and the diagnostics integration
+    # test spawns a server that exits with "Unknown binary 'rust-analyzer'".
+    # Installing the component is what makes the real-server test pass here
+    # (it passes on dev boxes, which is how this shipped broken).
+    - rustup component add rust-analyzer
   script:
     - cargo test --all-targets
 
@@ -80,6 +87,9 @@ test-macos:
   before_script:
     - rustup target add x86_64-apple-darwin
     - rustup target add aarch64-apple-darwin
+    # Same reason as the Linux test job: the real rust-analyzer binary is
+    # required by the diagnostics integration test, not just the proxy stub.
+    - rustup component add rust-analyzer
   script:
     - cargo test --all-targets
   allow_failure: true
