@@ -77,6 +77,8 @@ pub struct ServerCapabilities {
     pub semantic_tokens_provider: Option<serde_json::Value>,
     pub code_action_provider: Option<serde_json::Value>,
     pub code_lens_provider: Option<serde_json::Value>,
+    pub call_hierarchy_provider: Option<serde_json::Value>,
+    pub type_hierarchy_provider: Option<serde_json::Value>,
 }
 
 impl ServerCapabilities {
@@ -106,6 +108,12 @@ impl ServerCapabilities {
             "textDocument/formatting" => advertised(&self.document_formatting_provider),
             "textDocument/codeAction" => advertised(&self.code_action_provider),
             "textDocument/codeLens" => advertised(&self.code_lens_provider),
+            "textDocument/prepareCallHierarchy"
+            | "callHierarchy/incomingCalls"
+            | "callHierarchy/outgoingCalls" => advertised(&self.call_hierarchy_provider),
+            "textDocument/typeHierarchy"
+            | "textDocument/typeHierarchy/supertypes"
+            | "textDocument/typeHierarchy/subtypes" => advertised(&self.type_hierarchy_provider),
             _ => false,
         }
     }
@@ -350,6 +358,24 @@ mod tests {
         assert!(!none.supports("textDocument/codeLens"));
         // Unknown methods are never claimed.
         assert!(!none.supports("textDocument/codeLens"));
+    }
+
+    #[test]
+    fn hierarchy_providers_gate_their_methods() {
+        let caps: ServerCapabilities = serde_json::from_value(serde_json::json!({
+            "callHierarchyProvider": true,
+            "typeHierarchyProvider": { "mostRecentSelector": true }
+        }))
+        .expect("hierarchy providers deserialize");
+        assert!(caps.supports("textDocument/prepareCallHierarchy"));
+        assert!(caps.supports("callHierarchy/incomingCalls"));
+        assert!(caps.supports("callHierarchy/outgoingCalls"));
+        assert!(caps.supports("textDocument/typeHierarchy"));
+        assert!(caps.supports("textDocument/typeHierarchy/supertypes"));
+        assert!(caps.supports("textDocument/typeHierarchy/subtypes"));
+        let none = ServerCapabilities::default();
+        assert!(!none.supports("textDocument/typeHierarchy"));
+        assert!(!none.supports("textDocument/prepareCallHierarchy"));
     }
 
     #[test]

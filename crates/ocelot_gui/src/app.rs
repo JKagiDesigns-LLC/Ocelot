@@ -92,6 +92,11 @@ pub struct OcelotApp {
     /// The server's item for the symbol under the cursor, kept so the
     /// incoming/outgoing follow-up requests can carry it verbatim.
     hier_item: Option<serde_json::Value>,
+    /// The type hierarchy window, once prepared and resolved.
+    type_hierarchy: Option<TypeHierarchyView>,
+    /// The server's item for the type under the cursor, kept so the
+    /// supertype/subtype follow-up requests can carry it verbatim.
+    type_hier_item: Option<serde_json::Value>,
     /// Set when the last search failed, so the panel can say why instead of looking empty.
     global_search_error: Option<String>,
     /// True when results were cut off by the cap.
@@ -310,6 +315,15 @@ struct CallHierarchyView {
     root: HierRow,
     callers: Vec<HierRow>,
     callees: Vec<HierRow>,
+}
+
+/// The open type hierarchy window: the symbol under the cursor, the types it
+/// extends and the types that extend it, as the server reported them.
+#[derive(Debug, Clone)]
+struct TypeHierarchyView {
+    root: HierRow,
+    supertypes: Vec<HierRow>,
+    subtypes: Vec<HierRow>,
 }
 
 /// One entry of the Problems panel: a message plus the component that reported it.
@@ -734,6 +748,8 @@ impl OcelotApp {
             call_hierarchy: None,
             git_graph: None,
             hier_item: None,
+            type_hierarchy: None,
+            type_hier_item: None,
             global_search_error: None,
             global_search_truncated: false,
             global_search_awaiting: None,
@@ -1311,6 +1327,7 @@ impl OcelotApp {
         self.render_extension_detail(ui);
         self.render_diff_window(ui);
         self.render_call_hierarchy(ui);
+        self.render_type_hierarchy(ui);
         self.render_git_graph(ui);
 
         // Occurrences of the symbol under the cursor, asked for at a throttled
@@ -1448,6 +1465,110 @@ impl OcelotApp {
                                     view.callees = rows;
                                 } else {
                                     view.callers = rows;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if result.method == "textDocument/typeHierarchy" {
+                if let Some(data) = &result.data {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                        if !value.is_null() {
+                            // Spec: a single TypeHierarchyItem or null; tolerate an
+                            // array as well, the way the call hierarchy handler does.
+                            let item = value
+                                .as_array()
+                                .and_then(|a| a.first().cloned())
+                                .or_else(|| Some(value.clone()));
+                            if let Some(items) = item {
+                                let uri = items
+                                    .get("uri")
+                                    .and_then(|u| u.as_str())
+                                    .unwrap_or_default();
+                                let line = items
+                                    .get("selectionRange")
+                                    .and_then(|r| r.get("start"))
+                                    .and_then(|s| s.get("line"))
+                                    .and_then(|l| l.as_u64())
+                                    .map(|l| l as usize);
+                                self.type_hier_item = Some(items.clone());
+                                let root = HierRow {
+                                    label: items
+                                        .get("name")
+                                        .and_then(|n| n.as_str())
+                                        .unwrap_or("?")
+                                        .to_string(),
+                                    detail: items
+                                        .get("detail")
+                                        .and_then(|d| d.as_str())
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    target: Self::uri_to_path(uri).map(|p| (p, line.unwrap_or(0))),
+                                };
+                                self.type_hierarchy = Some(TypeHierarchyView {
+                                    root,
+                                    supertypes: Vec::new(),
+                                    subtypes: Vec::new(),
+                                });
+                                if let (Some(root), Some(item)) =
+                                    (self.workspace_root.clone(), self.type_hier_item.clone())
+                                {
+                                    if let Some(path) = self.file_path.clone() {
+                                        self.lsp_worker.type_hierarchy_edges(
+                                            root.clone(),
+                                            path.clone(),
+                                            item.clone(),
+                                            true,
+                                        );
+                                        self.lsp_worker
+                                            .type_hierarchy_edges(root, path, item, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if result.method == "textDocument/typeHierarchy/supertypes"
+                || result.method == "textDocument/typeHierarchy/subtypes"
+            {
+                let subtypes = result.method == "textDocument/typeHierarchy/subtypes";
+                if let Some(data) = &result.data {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
+                        if let Some(items) = value.as_array() {
+                            let rows: Vec<HierRow> = items
+                                .iter()
+                                .map(|entry| {
+                                    let uri = entry
+                                        .get("uri")
+                                        .and_then(|u| u.as_str())
+                                        .unwrap_or_default();
+                                    let line = entry
+                                        .get("selectionRange")
+                                        .and_then(|r| r.get("start"))
+                                        .and_then(|s| s.get("line"))
+                                        .and_then(|l| l.as_u64())
+                                        .map(|l| l as usize);
+                                    HierRow {
+                                        label: entry
+                                            .get("name")
+                                            .and_then(|n| n.as_str())
+                                            .unwrap_or("?")
+                                            .to_string(),
+                                        detail: entry
+                                            .get("detail")
+                                            .and_then(|d| d.as_str())
+                                            .unwrap_or_default()
+                                            .to_string(),
+                                        target: Self::uri_to_path(uri)
+                                            .map(|p| (p, line.unwrap_or(0))),
+                                    }
+                                })
+                                .collect();
+                            if let Some(view) = &mut self.type_hierarchy {
+                                if subtypes {
+                                    view.subtypes = rows;
+                                } else {
+                                    view.supertypes = rows;
                                 }
                             }
                         }
@@ -2497,6 +2618,27 @@ impl OcelotApp {
         self.status = "Resolving call hierarchy…".to_string();
     }
 
+    /// Ask the server what the type under the cursor is, then let the
+    /// supertype/subtype follow-ups fill the window in.
+    fn show_type_hierarchy(&mut self) {
+        let (Some(path), Some(root), Some(cursor)) = (
+            self.file_path.clone(),
+            self.workspace_root.clone(),
+            self.cursors.cursors().first().copied(),
+        ) else {
+            self.status = "Type hierarchy needs a file, a workspace and a cursor".to_string();
+            return;
+        };
+        self.type_hierarchy = None;
+        self.lsp_worker.prepare_type_hierarchy(
+            root,
+            path,
+            cursor.pos.line as u32,
+            cursor.pos.column as u32,
+        );
+        self.status = "Resolving type hierarchy…".to_string();
+    }
+
     /// The hierarchy window: root on top, callers above callees, every row
     /// jumping to its declaration when clicked.
     fn render_call_hierarchy(&mut self, ui: &mut egui::Ui) {
@@ -2566,6 +2708,77 @@ impl OcelotApp {
             });
         if !open {
             self.call_hierarchy = None;
+        }
+    }
+
+    /// The type hierarchy window: root on top, supertypes above subtypes,
+    /// every row jumping to its declaration when clicked.
+    fn render_type_hierarchy(&mut self, ui: &mut egui::Ui) {
+        let Some(view) = self.type_hierarchy.clone() else {
+            return;
+        };
+        let mut open = true;
+        let dim = ui.visuals().widgets.inactive.fg_stroke.color;
+        egui::Window::new(format!("Type hierarchy: {}", view.root.label))
+            .open(&mut open)
+            .default_size([520.0, 420.0])
+            .show(ui.ctx(), |ui| {
+                let mut jump: Option<(std::path::PathBuf, usize)> = None;
+                let mut row = |ui: &mut egui::Ui, row: &HierRow, prefix: &str| {
+                    let label = ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{prefix}{}", row.label)).strong(),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if !row.detail.is_empty() {
+                        ui.label(egui::RichText::new(&row.detail).size(11.0).color(dim));
+                    }
+                    if label.clicked() {
+                        if let Some(target) = &row.target {
+                            jump = Some(target.clone());
+                        }
+                    }
+                };
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.label(egui::RichText::new("symbol").size(11.0).color(dim));
+                    row(ui, &view.root, "");
+                    ui.add_space(6.0);
+                    if view.supertypes.is_empty() {
+                        ui.label(
+                            egui::RichText::new("No supertypes reported")
+                                .size(11.0)
+                                .color(dim),
+                        );
+                    } else {
+                        ui.label(egui::RichText::new("supertypes").size(11.0).color(dim));
+                        for supertype in &view.supertypes {
+                            row(ui, supertype, "↑ ");
+                        }
+                    }
+                    ui.add_space(6.0);
+                    if view.subtypes.is_empty() {
+                        ui.label(
+                            egui::RichText::new("No subtypes reported")
+                                .size(11.0)
+                                .color(dim),
+                        );
+                    } else {
+                        ui.label(egui::RichText::new("subtypes").size(11.0).color(dim));
+                        for subtype in &view.subtypes {
+                            row(ui, subtype, "↓ ");
+                        }
+                    }
+                });
+                if let Some((path, line)) = jump {
+                    if self.file_path.as_deref() != Some(path.as_path()) {
+                        self.open_path(path.clone());
+                    }
+                    self.pending_goto = Some(ocelot_core::Position { line, column: 0 });
+                }
+            });
+        if !open {
+            self.type_hierarchy = None;
         }
     }
 
@@ -3811,6 +4024,7 @@ impl OcelotApp {
                     "bookmarks.prev" => self.jump_bookmark(-1),
                     "scm.compareWithHead" => self.compare_with_head(),
                     "callHierarchy.show" => self.show_call_hierarchy(),
+                    "typeHierarchy.show" => self.show_type_hierarchy(),
                     "git.showGraph" => self.show_git_graph(),
                     "markdown.togglePreview" => {
                         self.markdown_preview = !self.markdown_preview;
@@ -4151,6 +4365,10 @@ impl OcelotApp {
             (
                 "callHierarchy.show".to_string(),
                 "Calls: Show Call Hierarchy at Cursor".to_string(),
+            ),
+            (
+                "typeHierarchy.show".to_string(),
+                "Types: Show Type Hierarchy at Cursor".to_string(),
             ),
             (
                 "git.showGraph".to_string(),
@@ -7919,6 +8137,28 @@ mod tests {
     fn git_graph_window_renders() {
         let mut app = OcelotApp::new(&egui::Context::default());
         app.git_graph = Some("* 1111111 (HEAD -> main) one commit\n* 2222222 second\n".to_string());
+        let ctx = HeadlessContext::new();
+        ctx.run(&mut app);
+    }
+
+    /// The type hierarchy window renders root, supertypes and subtypes without
+    /// panicking, empty sections included.
+    #[test]
+    fn type_hierarchy_window_renders() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.type_hierarchy = Some(TypeHierarchyView {
+            root: HierRow {
+                label: "Animal".to_string(),
+                detail: "trait".to_string(),
+                target: None,
+            },
+            supertypes: Vec::new(),
+            subtypes: vec![HierRow {
+                label: "Dog".to_string(),
+                detail: "struct".to_string(),
+                target: None,
+            }],
+        });
         let ctx = HeadlessContext::new();
         ctx.run(&mut app);
     }

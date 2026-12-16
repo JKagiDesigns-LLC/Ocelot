@@ -80,6 +80,18 @@ enum LspRequest {
         item: serde_json::Value,
         outgoing: bool,
     },
+    PrepareTypeHierarchy {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    },
+    TypeHierarchyEdges {
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        item: serde_json::Value,
+        supertypes: bool,
+    },
     DocumentSymbols {
         workspace_root: PathBuf,
         file_path: PathBuf,
@@ -475,6 +487,68 @@ impl LspWorker {
                                         .await;
                                     (method, res)
                                 }
+                                LspRequest::PrepareTypeHierarchy {
+                                    workspace_root,
+                                    file_path,
+                                    line,
+                                    character,
+                                } => {
+                                    let method =
+                                        "textDocument/typeHierarchy".to_string();
+                                    let params = serde_json::json!({
+                                        "textDocument": { "uri": format!("file://{}", file_path.display()) },
+                                        "position": { "line": line, "character": character }
+                                    });
+                                    let res = match manager
+                                        .get_or_start(&workspace_root, &file_path)
+                                        .await
+                                    {
+                                        Ok(_guard) => {
+                                            manager
+                                                .request(
+                                                    &workspace_root,
+                                                    &file_path,
+                                                    &method,
+                                                    params,
+                                                )
+                                                .await
+                                        }
+                                        Err(e) => Err(e),
+                                    };
+                                    (method, res)
+                                }
+                                LspRequest::TypeHierarchyEdges {
+                                    workspace_root,
+                                    file_path,
+                                    item,
+                                    supertypes,
+                                } => {
+                                    let method = if supertypes {
+                                        "textDocument/typeHierarchy/supertypes"
+                                            .to_string()
+                                    } else {
+                                        "textDocument/typeHierarchy/subtypes"
+                                            .to_string()
+                                    };
+                                    let params = serde_json::json!({ "item": item });
+                                    let res = match manager
+                                        .get_or_start(&workspace_root, &file_path)
+                                        .await
+                                    {
+                                        Ok(_guard) => {
+                                            manager
+                                                .request(
+                                                    &workspace_root,
+                                                    &file_path,
+                                                    &method,
+                                                    params,
+                                                )
+                                                .await
+                                        }
+                                        Err(e) => Err(e),
+                                    };
+                                    (method, res)
+                                }
                                 LspRequest::PrepareCallHierarchy {
                                     workspace_root,
                                     file_path,
@@ -762,6 +836,36 @@ impl LspWorker {
         let _ = self.request_tx.send(LspRequest::CodeLens {
             workspace_root,
             file_path,
+        });
+    }
+
+    pub fn prepare_type_hierarchy(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        line: u32,
+        character: u32,
+    ) {
+        let _ = self.request_tx.send(LspRequest::PrepareTypeHierarchy {
+            workspace_root,
+            file_path,
+            line,
+            character,
+        });
+    }
+
+    pub fn type_hierarchy_edges(
+        &self,
+        workspace_root: PathBuf,
+        file_path: PathBuf,
+        item: serde_json::Value,
+        supertypes: bool,
+    ) {
+        let _ = self.request_tx.send(LspRequest::TypeHierarchyEdges {
+            workspace_root,
+            file_path,
+            item,
+            supertypes,
         });
     }
 
