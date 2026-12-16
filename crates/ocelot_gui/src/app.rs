@@ -3297,35 +3297,43 @@ impl OcelotApp {
         toggles.sort_unstable();
 
         let mut clicked: Option<usize> = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.label(
-                egui::RichText::new(format!("folds: {}", toggles.len()))
-                    .size(line_height * 0.7)
-                    .weak(),
-            );
-            ui.label(egui::RichText::new(" ").size(line_height * 0.7));
-            for (start_line, collapsed) in toggles {
-                let glyph = if collapsed { "\u{25B6}" } else { "\u{25BC}" };
-                let label = format!("L{}{}", start_line + 1, glyph);
-                let response = ui.add(
-                    egui::Button::new(
-                        egui::RichText::new(label)
+        // Capped the same way the tab strip is: a file with hundreds of foldable
+        // regions would otherwise wrap this strip across the whole pane, and
+        // because it sits above the editor in the same column, the editor was
+        // left a sliver of a line (observed as "only the first line shows").
+        egui::ScrollArea::vertical()
+            .max_height(line_height * 3.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.label(
+                        egui::RichText::new(format!("folds: {}", toggles.len()))
                             .size(line_height * 0.7)
-                            .monospace(),
-                    )
-                    .small(),
-                );
-                if response.clicked() {
-                    clicked = Some(start_line);
-                }
-                response.on_hover_text(format!(
-                    "{} region starting at line {}",
-                    if collapsed { "Unfold" } else { "Fold" },
-                    start_line + 1
-                ));
-            }
-        });
+                            .weak(),
+                    );
+                    ui.label(egui::RichText::new(" ").size(line_height * 0.7));
+                    for (start_line, collapsed) in toggles {
+                        let glyph = if collapsed { "\u{25B6}" } else { "\u{25BC}" };
+                        let label = format!("L{}{}", start_line + 1, glyph);
+                        let response = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(label)
+                                    .size(line_height * 0.7)
+                                    .monospace(),
+                            )
+                            .small(),
+                        );
+                        if response.clicked() {
+                            clicked = Some(start_line);
+                        }
+                        response.on_hover_text(format!(
+                            "{} region starting at line {}",
+                            if collapsed { "Unfold" } else { "Fold" },
+                            start_line + 1
+                        ));
+                    }
+                });
+            });
 
         if let Some(start_line) = clicked {
             let now_collapsed = state.toggle(start_line);
@@ -5147,11 +5155,18 @@ impl OcelotApp {
         if self.code_lenses.is_empty() {
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            for lens in &self.code_lenses {
-                let _ = ui.button(format!("{} | {}", lens.line + 1, lens.title));
-            }
-        });
+        // Same cap as the fold gutter: a server with many lenses would otherwise
+        // wrap this strip down over the editor and squeeze it to a few lines.
+        let line_height = ui.text_style_height(&egui::TextStyle::Body);
+        egui::ScrollArea::vertical()
+            .max_height(line_height * 3.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for lens in &self.code_lenses {
+                        let _ = ui.button(format!("{} | {}", lens.line + 1, lens.title));
+                    }
+                });
+            });
     }
 
     fn render_rename(&mut self, ui: &mut egui::Ui) {
@@ -8550,5 +8565,36 @@ mod tests {
         let items = CompletionItem::from_lsp_result(&value);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].label, "baz");
+    }
+
+    /// The fold-gutter strip must not squeeze the editor: a file with many
+    /// foldable regions used to wrap the strip across the whole pane and leave
+    /// the editor a sliver of a line (observed as "only the first line shows").
+    #[test]
+    fn e2e_many_fold_regions_do_not_squeeze_the_editor() {
+        // Two foldable regions per function (the fn and its nested if), so a
+        // few hundred functions yield enough toggles to wrap the strip across
+        // the pane -- the same shape as opening a large source file.
+        let mut src = String::new();
+        for i in 0..400 {
+            src.push_str(&format!(
+                "fn f{i:03}() {{\n    let v = {i};\n    if v > 0 {{\n        use_v(v);\n    }}\n}}\n\n"
+            ));
+        }
+        src.push_str("OCELOT_LAST_LINE_MARKER\n");
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        open_temp_source(&mut app, "many_folds.rs", &src);
+        let regions = settle_parse(&mut app, &ctx);
+        assert!(
+            regions >= 200,
+            "expected many foldable regions, got {regions}"
+        );
+
+        let painted = painted_text(&mut app, &ctx, 1280.0, 720.0).join("\n");
+        assert!(
+            painted.contains("OCELOT_LAST_LINE_MARKER"),
+            "the editor must still paint the whole document; the fold strip must stay capped"
+        );
     }
 }
