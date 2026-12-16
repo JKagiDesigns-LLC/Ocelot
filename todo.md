@@ -695,3 +695,49 @@ port.
   the snippets commit.
 - Feature queue is down to interactive git-graph lanes and user-defined
   snippets.
+
+## Status 2026-12-16 (morning)
+
+- Diagnosed the "cannot create a file or add text" report end to end.
+  Causes, roughly in order of damage:
+  1. **Escape cancelled all typing** (both keymaps): egui 0.30 releases
+     widget focus on ANY Escape keydown -- `Memory::begin_pass` clears
+     `focused_widget` because the TextEdit event filter excludes Escape
+     by design. One press and the editor needed a re-click before it
+     would accept characters again. The pane now re-claims the editor's
+     focus on the Escape frame, guarded so modals keep their own fields.
+  2. **VIM mode lockout**: the when-clause matcher could not parse
+     `vimMode != normal` and treated it as always-true, so Escape-to-
+     normal fired inside Insert mode too; while outside Insert,
+     `handle_event` drops every text event, muting the whole app until
+     restart. The clause parser handles `!=` (tests in keymap.rs), and
+     `apply_keymap` now sets the mode each keymap assumes (vim starts
+     normal, vscode returns to insert on switch-back).
+  3. **New File did nothing visible**: the command reset the shared
+     buffer without moving the pane off its tab (opened-file case) and
+     the welcome page still owned the panel (fresh-window case). It now
+     parks the active pane on the untitled sentinel, routes the File->New
+     menu and palette through one handler, arms the editor focus, and
+     Save-As adopts the chosen path as the buffer's tab.
+  4. The Explorer inline name box never requested focus (spawn-frame
+     Enter cancelled it; typed names vanished). It claims the keyboard,
+     debounces its birth frame, creates parent folders for nested names,
+     refuses names escaping the root, and keeps "Created ..." visible:
+     LSP async errors went from clobbering `self.status` to the Problems
+     panel.
+  5. Added a missing `.id()` to the editor TextEdit -- the goto/outline/
+     reference jump helpers all patched a dead id while the widget rode
+     an auto-id that changed with the layout.
+  6. Backtick no longer steals terminal toggle (now Ctrl+`), and an
+     unparseable contributed extension chord binds nothing instead of
+     eating '?'.
+- Key test gap closed: `HeadlessContext::pump` feeds frames through
+  `handle_event` exactly like `Shell::update`; previously every headless
+  test skipped the keymap layer entirely, which is how the mute survived
+  a green suite. New e2e: typing survives the pipeline; new-file round
+  trip on a fresh window and over an open tab; the 1000-line create ->
+  write -> save -> close -> reopen -> paint test; the inline box focus/
+  type/create flow; and the vim Escape loop (mute, restore via 'i').
+- NOTE: ~/.local/bin/ocelot was a Dec 14 20:55 binary -- it predates
+  the fold-strip starvation fix (66e5554, the other "can't scroll the
+  editor" report). Rebuilt and reinstalled from current HEAD.

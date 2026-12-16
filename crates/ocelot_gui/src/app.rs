@@ -162,8 +162,26 @@ pub struct OcelotApp {
     /// Set when a key fired a command or arrived outside insert mode: the frame's text
     /// events are dropped so the command never also types itself into the buffer.
     drop_text_events: bool,
+    /// Stable id keeps egui's focus bookkeeping (and the cursor) on the same widget even
+    /// though the row above it re-lays-out every frame. Fresh-frame gate: the keyboard can
+    /// activate the New File button with Enter, and that same Enter is still in the frame
+    /// the box first draws — committing on the birth frame instantly cancels the empty
+    /// box. Consume one frame of grace so activation spawns a live prompt, not a flash.
+    new_entry_fresh: bool,
+    /// Set when opening, creating, or switching to a file asks for the editor's focus.
+    /// Rendered once by `render_pane` and cleared: without it an edit set up by the app
+    /// (New File, a tab click, open_path) waits for the user to find and click the text.
+    pending_editor_focus: bool,
     /// When a scheduled automatic restart fires (install with nothing unsaved).
     restart_after: Option<std::time::Instant>,
+    /// Whether the editor held keyboard focus on the previous rendered frame.
+    ///
+    /// egui's `Memory::begin_pass` releases ANY widget focus on an escape keydown (the
+    /// TextEdit event filter excludes Escape by design). VS Code never surrenders the
+    /// editor this way; without a re-claim, one tap of Escape stranded every following
+    /// keystroke — the user had to click back into the window before typing could resume.
+    /// That is half of the "cannot add text" report.
+    editor_keep_claim: bool,
     /// Build/test tasks discovered from the workspace, if any.
     tasks: Option<ocelot_core::tasks::TasksFile>,
     /// Label of the task currently running, if any.
@@ -785,6 +803,8 @@ impl OcelotApp {
             install_receiver: None,
             update_installed: None,
             drop_text_events: false,
+            pending_editor_focus: false,
+            editor_keep_claim: false,
             restart_after: None,
             tasks: None,
             task_running: None,
@@ -832,6 +852,7 @@ impl OcelotApp {
             show_about: false,
             new_entry: None,
             new_entry_name: String::new(),
+            new_entry_fresh: false,
             show_keybindings: false,
             keybinding_search: String::new(),
             pending_keybinding_chord: None,
@@ -1118,6 +1139,8 @@ impl OcelotApp {
                 self.buffer = buffer;
             }
             self.status = format!("Opened {}", path.display());
+            // Opened means "read this": put the cursor where the work happens.
+            self.pending_editor_focus = true;
             // Remember the file for the welcome page's Recent list, newest last and deduped.
             self.recent_files.retain(|p| p != path);
             self.recent_files.push(path.to_path_buf());
@@ -1284,11 +1307,14 @@ impl OcelotApp {
             }
         }
         // Escape dismisses the sidebar when nothing more urgent has focus, matching the
-        // close button in the viewlet header.
+        // close button in the viewlet header. While the inline name box is open the box
+        // owns Escape (it cancels the prompt in its own handler), so the sidebar keeps
+        // its place instead of collapsing under the user mid-name.
         if self.sidebar_view.is_some()
             && !self.show_command_palette
             && !self.show_file_finder
             && !self.show_find_replace
+            && self.new_entry.is_none()
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.close_sidebar();
@@ -1742,8 +1768,12 @@ impl OcelotApp {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
                     if ui.button("New").clicked() {
-                        self.buffer = Buffer::new("");
-                        self.status = "New file".to_string();
+                        // Same path as Ctrl+N and the palette, so all three share the
+                        // untitled-buffer semantics; the old inline version reset the
+                        // buffer but not the pane, and the new file was never visible.
+                        self.apply_action(Action::Command(
+                            "workbench.action.files.newUntitledFile".to_string(),
+                        ));
                                             ui.close_menu();
                     }
                       if ui.button("Open").clicked() {
@@ -2140,7 +2170,11 @@ impl OcelotApp {
         }
 
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            if self.open_files.is_empty() {
+            // The welcome tab stands in for the editor only while nothing is open
+            // *and* no untitled file has been created; otherwise "New File" from the
+            // empty welcome screen immediately painted the welcome screen again, with
+            // nowhere to type.
+            if self.open_files.is_empty() && !self.showing_untitled_file() {
                 self.render_welcome(ui);
             } else {
                 self.render_panes(ui);
@@ -3281,15 +3315,45 @@ impl OcelotApp {
                     self.buffer.text()
                 };
                 let mut text = active_text;
+                // Once per request (open, New File, tab click): hand the keyboard to the
+                // editor of the pane the app just pointed the user at.
+                let request_editor_focus = pane_index == self.active_pane && {
+                    let was = self.pending_editor_focus;
+                    self.pending_editor_focus = false;
+                    was
+                };
                 let prev_len = text.len();
                 let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
                     self.syntax_layout_job(ui, string, wrap_width)
                 };
                 let output = egui::TextEdit::multiline(&mut text)
+                    // The goto/outline/reference jump helpers all patch cursor state
+                    // under `editor_text_edit_id()`; without an explicit id here the
+                    // widget carries an auto-id instead, those patches landed nowhere,
+                    // and every layout shift dropped the editor's focus and caret.
+                    .id(Self::editor_text_edit_id())
                     .desired_width(f32::INFINITY)
                     .font(egui::TextStyle::Monospace)
                     .layouter(&mut layouter)
                     .show(ui);
+                if request_editor_focus {
+                    output.response.request_focus();
+                } else if pane_index == self.active_pane
+                    && self.editor_keep_claim
+                    // Re-claim after Escape only while no dialog owns the keyboard:
+                    // a modal's own text field is the correct focus target for its keys.
+                    && !self.any_modal_open()
+                    && ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    // Escape frame: egui already released the editor's focus in
+                    // `begin_pass` (its filter excludes Escape). Re-take it; anything
+                    // else that wanted this Escape (modals, the name box) has already
+                    // acted during its own draw earlier in this frame.
+                    output.response.request_focus();
+                }
+                if pane_index == self.active_pane {
+                    self.editor_keep_claim = output.response.has_focus();
+                }
                 self.paint_diagnostics(ui, &output, pane_index);
                 self.paint_occurrence_highlights(ui, &output, pane_index);
                 self.paint_bookmarks(ui, &output, pane_index);
@@ -3333,7 +3397,11 @@ impl OcelotApp {
                                 self.completion_items.clear();
                             }
                         } else if let Some(err) = result.error {
-                            self.status = format!("LSP {} error: {}", result.method, err);
+                            // Problems panel, not the status bar: an async LSP error can
+                            // arrive in the same frame as a user action's confirmation
+                            // ("Created …", "Saved …") and silently overwrite it — exactly
+                            // what made file creation look like it had failed.
+                            self.push_problem("Language server".to_string(), err);
                         }
                     }
                     if let Some(hover) = &self.hover_text {
@@ -3450,6 +3518,7 @@ impl OcelotApp {
                             if pane_index == self.active_pane {
                                 self.buffer = self.open_files[i].1.clone();
                                 self.file_path = Some(path.clone());
+                                self.pending_editor_focus = true;
                             }
                         }
                         // The label carries the glyph, so the hover text spells the plain name.
@@ -3924,6 +3993,17 @@ impl OcelotApp {
                     "workbench.action.files.newUntitledFile" => {
                         self.buffer = Buffer::new("");
                         self.file_path = None;
+                        // Point the active pane away from every open tab. A tab index
+                        // past the end makes the render and edit paths fall through to
+                        // `self.buffer`, so the untitled file is what the editor paints.
+                        // Without this the pane kept drawing the previously focused tab
+                        // (or the welcome page, when no file was open), and a new file
+                        // looked like it had been created and then vanished — typing
+                        // disappeared with it.
+                        self.panes[self.active_pane].tab_index = usize::MAX;
+                        self.cursors = CursorSet::single(Position { line: 0, column: 0 });
+                        self.pending_editor_focus = true;
+                        self.status = "New file (untitled)".to_string();
                     }
                     "workbench.action.files.openFile" => {
                         if let Some(path) = rfd::FileDialog::new().pick_file() {
@@ -4319,8 +4399,12 @@ impl OcelotApp {
             if let Err(e) = std::fs::write(&path, self.buffer.text()) {
                 self.status = format!("Failed to save: {e}");
             } else {
-                self.file_path = Some(path);
-                self.status = "Saved".to_string();
+                // Adopt the saved file as a real tab through the ordinary open path:
+                // it registers the buffer, recent list, LSP, highlights and folds, and
+                // retires the untitled sentinel the active pane was pointing at, so the
+                // next Ctrl+S writes straight to disk instead of asking again.
+                self.load_file(&path);
+                self.status = format!("Saved {}", path.display());
             }
         }
     }
@@ -4663,12 +4747,22 @@ impl OcelotApp {
 
     fn apply_keymap(&mut self) {
         match self.settings.keymap.as_str() {
-            "vim" => self.keymap.load(VimKeymap::new().bindings),
+            "vim" => {
+                self.keymap.load(VimKeymap::new().bindings);
+                // The modal keymaps assume their first class of keystrokes; leaving
+                // `input_mode` at whatever the previous keymap used could strand the app
+                // outside Insert, where every keypress suppresses text input.
+                self.input_mode = InputMode::Normal;
+            }
             _ => {
+                self.input_mode = InputMode::Insert;
                 let mut bindings = VscodeKeymap::new().bindings;
                 // Add our new keybindings
                 bindings.push(ocelot_core::keymap::KeyBinding {
-                    keys: vec![ocelot_core::keymap::KeyChord::plain('`')],
+                    keys: vec![ocelot_core::keymap::KeyChord::with_modifier(
+                        ocelot_core::keymap::KeyCode::Ctrl,
+                        '`',
+                    )],
                     when: None,
                     context: None,
                     action: ocelot_core::keymap::Action::Command(
@@ -4702,9 +4796,15 @@ impl OcelotApp {
                     if kb.command.is_empty() {
                         continue;
                     }
+                    // An unparseable contributed key must bind nothing. Falling back to a
+                    // plain '?' chord made every extension with a quirky key string eat
+                    // the '?' character app-wide: firing any command drops that frame's
+                    // text events, so the key that fired it could never type itself.
+                    let Some(keys) = Self::parse_contributed_keys(&kb.key) else {
+                        continue;
+                    };
                     bindings.push(ocelot_core::keymap::KeyBinding {
-                        keys: Self::parse_contributed_keys(&kb.key)
-                            .unwrap_or_else(|| vec![ocelot_core::keymap::KeyChord::plain('?')]),
+                        keys,
                         when: None,
                         context: None,
                         action: ocelot_core::keymap::Action::Command(kb.command.clone()),
@@ -7271,6 +7371,28 @@ impl OcelotApp {
         egui::Id::new("editor_text_edit")
     }
 
+    /// Whether any dialog that owns a text field is currently open. While one is, its
+    /// filter box — not the editor — is the right escape-cleanup target.
+    fn any_modal_open(&self) -> bool {
+        self.show_command_palette
+            || self.show_file_finder
+            || self.show_find_replace
+            || self.show_rename
+            || self.show_remote_dialog
+            || self.new_entry.is_some()
+    }
+
+    /// Whether the active pane points at the untitled buffer instead of a tab.
+    ///
+    /// `newUntitledFile` parks the pane's tab index at the `usize::MAX` sentinel: no
+    /// `open_files` lookup can succeed, so every render and edit path falls through to
+    /// the window's global buffer — which is the new file the user is working in.
+    /// The test is a range rather than an equality because closing tabs decrements
+    /// every larger index, so a retired sentinel stays retired.
+    fn showing_untitled_file(&self) -> bool {
+        self.panes[self.active_pane].tab_index >= self.open_files.len()
+    }
+
     /// The status strip, painted the way VS Code paints it: one flat accent-coloured bar with
     /// light items — problems and branch at the left, position and file facts at the right.
     fn render_status_bar(&mut self, ui: &mut egui::Ui) {
@@ -7640,6 +7762,7 @@ impl OcelotApp {
                             {
                                 self.new_entry = Some(NewEntry::Folder);
                                 self.new_entry_name.clear();
+                                self.new_entry_fresh = true;
                             }
                             if ui
                                 .small_button(icons::FILE_PLUS.to_string())
@@ -7648,6 +7771,7 @@ impl OcelotApp {
                             {
                                 self.new_entry = Some(NewEntry::File);
                                 self.new_entry_name.clear();
+                                self.new_entry_fresh = true;
                             }
                         }
                         SidebarView::Search => {
@@ -7712,8 +7836,19 @@ impl OcelotApp {
                         NewEntry::Folder => icons::FOLDER_PLUS,
                     };
                     ui.label(glyph.to_string());
-                    let response = ui.text_edit_singleline(&mut self.new_entry_name);
-                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    // Stable id so focus bookkeeping stays on this box while the row above
+                    // it re-lays-out, and a per-spawn grace frame: the New File button
+                    // activated by keyboard still reports its Enter in the frame the box
+                    // first appears, which used to cancel the empty box instantly.
+                    let box_id = egui::Id::new("ocelot_new_entry_box");
+                    let born_this_frame = std::mem::take(&mut self.new_entry_fresh);
+                    let response =
+                        ui.add(egui::TextEdit::singleline(&mut self.new_entry_name).id(box_id));
+                    // Claim the keyboard as soon as the box appears: otherwise focus stays
+                    // on the toolbar button that spawned it, the box makes the Enter/Escape
+                    // poll look alive, and every typed character goes nowhere.
+                    response.request_focus();
+                    let enter = !born_this_frame && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if enter || (response.lost_focus() && !self.new_entry_name.trim().is_empty()) {
                         let name = self.new_entry_name.trim().to_string();
                         match self.workspace_root.clone() {
@@ -7726,21 +7861,41 @@ impl OcelotApp {
                             }
                             Some(root) => {
                                 let target = root.join(&name);
-                                let result = match kind {
-                                    NewEntry::File => std::fs::write(&target, ""),
-                                    NewEntry::Folder => std::fs::create_dir_all(&target),
-                                };
-                                match result {
-                                    Ok(()) => {
-                                        self.new_entry = None;
-                                        self.new_entry_name.clear();
-                                        self.tree_panel.open(root);
-                                        self.status = format!("Created {}", target.display());
-                                        if kind == NewEntry::File {
-                                            self.load_file(&target);
+                                // `Path::join` gives way to an absolute argument: a slip
+                                // typing a leading '/' would otherwise write outside the
+                                // workspace.
+                                if name.starts_with('/') {
+                                    self.status = format!("{name} points outside the workspace");
+                                    self.new_entry = None;
+                                } else {
+                                    let result = || -> std::io::Result<()> {
+                                        match kind {
+                                            NewEntry::File => {
+                                                // A multi-segment name ("src/new/mod.rs")
+                                                // creates the folders it asks for.
+                                                if let Some(parent) = target.parent() {
+                                                    std::fs::create_dir_all(parent)?;
+                                                }
+                                                std::fs::write(&target, "")
+                                            }
+                                            NewEntry::Folder => std::fs::create_dir_all(&target),
                                         }
+                                    }();
+                                    match result {
+                                        Ok(()) => {
+                                            self.new_entry = None;
+                                            self.new_entry_name.clear();
+                                            self.tree_panel.open(root);
+                                            if kind == NewEntry::File {
+                                                self.load_file(&target);
+                                            }
+                                            // Status set after `load_file`: opening is a
+                                            // step inside "Create file", so the bar keeps
+                                            // reporting the user's action.
+                                            self.status = format!("Created {}", target.display());
+                                        }
+                                        Err(e) => self.status = format!("Failed to create: {e}"),
                                     }
-                                    Err(e) => self.status = format!("Failed to create: {e}"),
                                 }
                             }
                         }
@@ -8835,6 +8990,389 @@ mod tests {
         assert!(
             painted.contains("OCELOT_LAST_LINE_MARKER"),
             "the editor must still paint the whole document; the fold strip must stay capped"
+        );
+    }
+    /// The editor `TextEdit`'s stable id (`editor_text_edit_id`), by value.
+    fn editor_focus_id() -> egui::Id {
+        egui::Id::new("editor_text_edit")
+    }
+
+    /// A keydown wrapped (for tests) on top of a corresponding Text event, the same pair
+    /// of events eframe emits per character on X11/Wayland, so the keymap gate
+    /// (`handle_event` → `drop_text_events`) is exercised exactly as in a live window.
+    fn typed_char(ch: char) -> Vec<egui::Event> {
+        let key = match ch.to_ascii_lowercase() {
+            'a' => egui::Key::A,
+            'b' => egui::Key::B,
+            'c' => egui::Key::C,
+            'd' => egui::Key::D,
+            'e' => egui::Key::E,
+            'f' => egui::Key::F,
+            'g' => egui::Key::G,
+            'h' => egui::Key::H,
+            'i' => egui::Key::I,
+            'j' => egui::Key::J,
+            'k' => egui::Key::K,
+            'l' => egui::Key::L,
+            'm' => egui::Key::M,
+            'n' => egui::Key::N,
+            'o' => egui::Key::O,
+            'p' => egui::Key::P,
+            'q' => egui::Key::Q,
+            'r' => egui::Key::R,
+            's' => egui::Key::S,
+            't' => egui::Key::T,
+            'u' => egui::Key::U,
+            'v' => egui::Key::V,
+            'w' => egui::Key::W,
+            'x' => egui::Key::X,
+            'y' => egui::Key::Y,
+            'z' => egui::Key::Z,
+            '0' => egui::Key::Num0,
+            '1' => egui::Key::Num1,
+            '2' => egui::Key::Num2,
+            '3' => egui::Key::Num3,
+            '4' => egui::Key::Num4,
+            '5' => egui::Key::Num5,
+            '6' => egui::Key::Num6,
+            '7' => egui::Key::Num7,
+            '8' => egui::Key::Num8,
+            '9' => egui::Key::Num9,
+            '.' => egui::Key::Period,
+            '/' => egui::Key::Slash,
+            '-' => egui::Key::Minus,
+            '_' => egui::Key::Minus, // unshifted relative of '-', good enough to feed the box
+            ' ' => egui::Key::Space,
+            _ => egui::Key::Space,
+        };
+        vec![
+            egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                modifiers: egui::Modifiers::NONE,
+                pressed: true,
+                repeat: false,
+            },
+            egui::Event::Text(ch.to_string()),
+        ]
+    }
+
+    fn type_text(words: &str) -> Vec<egui::Event> {
+        words.chars().flat_map(typed_char).collect()
+    }
+
+    /// The default keymap must not silence typing anywhere in the app. Before the VIM
+    /// escape-clause fix, a single Escape (or the legacy `clear text events` mistake)
+    /// dropped every following character event app-wide — the "cannot add text" report.
+    #[test]
+    fn e2e_typing_survives_the_shell_event_pipeline() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        let path = open_temp_source(&mut app, "keystrokes.rs", "fn main() {}\n");
+        // load_file arms the focus request; one frame lets render_pane claim it.
+        ctx.pump(&mut app, vec![]);
+        let focused_editor = ctx
+            .ctx
+            .memory(|m| m.focused())
+            .is_some_and(|id| id == editor_focus_id());
+        assert!(
+            focused_editor,
+            "opening a file must focus the editor (path {}: {:?})",
+            path.display(),
+            ctx.ctx.memory(|m| m.focused())
+        );
+        ctx.pump(&mut app, type_text("hello"));
+        assert!(
+            app.open_files
+                .iter()
+                .any(|(_, b)| b.text().contains("hello")),
+            "typed text vanished on its way to the buffer: {:?}",
+            app.buffer.text()
+        );
+    }
+
+    /// Ctrl+N on the welcome screen (or over an open tab) used to reset the shared buffer
+    /// only. render_pane then kept painting the visible tab, and the tab bar was gated
+    /// behind `open_files.is_empty()` so the welcome page stayed in place: the new file
+    /// was invisble and there was nothing to type into.
+    #[test]
+    fn e2e_new_file_opens_an_editable_buffer_on_a_fresh_window() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        app.apply_action(Action::Command(
+            "workbench.action.files.newUntitledFile".to_string(),
+        ));
+        assert!(app.showing_untitled_file());
+        ctx.pump(&mut app, vec![]); // render_pane claims focus
+        ctx.pump(&mut app, type_text("abc"));
+        assert_eq!(app.buffer.text(), "abc");
+    }
+
+    #[test]
+    fn e2e_new_file_over_an_open_tab_switches_instead_of_vanishing() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        let path = open_temp_source(&mut app, "previous.rs", "keep me\n");
+        app.apply_action(Action::Command(
+            "workbench.action.files.newUntitledFile".to_string(),
+        ));
+        ctx.pump(&mut app, vec![]);
+        ctx.pump(&mut app, type_text("fresh"));
+        assert_eq!(app.buffer.text(), "fresh");
+        // The earlier tab and its file on disk must be untouched — proof the new file is
+        // really a separate document and not the old buffer reshuffled.
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("reread"),
+            "keep me\n",
+            "an untitled file must shadow nothing"
+        );
+    }
+
+    /// The Explorer's inline name box had no focus, no stable id, and a global Enter
+    /// poll: focus stayed on the toolbar button (or on whatever ran the spawn), typed
+    /// characters landed nowhere, and Enter on the spawn frame cancelled the box. The
+    /// fix has to be verified through the whole pipeline — click-driven flows are
+    /// exactly what the old state-only tests never caught.
+    #[test]
+    fn e2e_explorer_inline_name_box_focuses_types_and_creates() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.workspace_root = Some(dir.path().to_path_buf());
+        app.tree_panel.open(dir.path());
+        let ctx = HeadlessContext::new();
+
+        // Spawn the box exactly as the "New File…" toolbar button does.
+        app.new_entry = Some(NewEntry::File);
+        app.new_entry_name.clear();
+        app.new_entry_fresh = true;
+
+        // Frame 1: draw the box and let it claim focus; also the frame a keyboard
+        // activation of the button would still be carrying its Enter — the commit gate
+        // must ignore Enter on the frame the box was born.
+        ctx.pump(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                modifiers: egui::Modifiers::NONE,
+                pressed: true,
+                repeat: false,
+            }],
+        );
+        assert_eq!(
+            app.new_entry,
+            Some(NewEntry::File),
+            "Enter arriving with the box's birth frame must not cancel it"
+        );
+
+        // Frame 2: type a nested name, then confirm with Enter.
+        ctx.pump(&mut app, type_text("sub/deep.txt"));
+        assert_eq!(
+            app.new_entry_name, "sub/deep.txt",
+            "the prompt must have focus as soon as it appears"
+        );
+        ctx.pump(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                modifiers: egui::Modifiers::NONE,
+                pressed: true,
+                repeat: false,
+            }],
+        );
+
+        let target_dir = dir.path().join("sub");
+        let target = target_dir.join("deep.txt");
+        assert!(target.is_file(), "expected {target:?} on disk");
+        assert_eq!(app.new_entry, None, "the box retires after a commit");
+        assert_eq!(app.file_path.as_deref(), Some(target.as_path()));
+        assert!(
+            app.open_files.iter().any(|(p, _)| p == &target),
+            "a created file opens as a tab"
+        );
+        assert!(
+            app.status.starts_with("Created"),
+            "status bar ended up: {:?}",
+            app.status
+        );
+    }
+
+    /// Every New-File entry point (Ctrl+N, the palette, File → New) routes through the
+    /// same handler, so if one creates a real editable document they all do.
+    #[test]
+    fn every_new_file_entry_point_shares_one_handler() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("a.rs");
+        std::fs::write(&path, "x").expect("write");
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.load_file(&path);
+        assert_eq!(app.panes[app.active_pane].tab_index, 0);
+        app.apply_action(Action::Command(
+            "workbench.action.files.newUntitledFile".to_string(),
+        ));
+        assert_eq!(app.panes[app.active_pane].tab_index, usize::MAX);
+        assert!(app.file_path.is_none());
+        assert!(app.buffer.text().is_empty());
+        // The earlier tab survives: the new file replaces the *view*, not the session.
+        assert_eq!(app.open_files.len(), 1);
+    }
+
+    /// Regression for the app-wide typing mute: with the VIM keymap, the escape binding's
+    /// clause is `vimMode != normal`. The old `when` matcher could not see `!=`, so it
+    /// matched in every mode — one Escape pasted a normal-mode lock with no visible
+    /// affordance to undo it, and every character event was then dropped for the rest of
+    /// the session. Pressing `i` must genuinely restore typing, the whole loop verified
+    /// through `pump` (the keymap layer the old harness skipped).
+    #[test]
+    fn vim_escape_mutes_until_i_restores() {
+        let mut app = OcelotApp::new(&egui::Context::default());
+        let ctx = HeadlessContext::new();
+        open_temp_source(&mut app, "vimloop.rs", "fn a() {}\n");
+
+        app.settings.keymap = "vim".to_string();
+        app.apply_keymap();
+        assert_eq!(
+            app.input_mode,
+            InputMode::Normal,
+            "switching to the vim keymap must start in normal mode"
+        );
+
+        // Load armed a focus request; render_pane claims it on this frame.
+        ctx.pump(&mut app, vec![]);
+        assert_eq!(
+            ctx.ctx.memory(|m| m.focused()),
+            Some(OcelotApp::editor_text_edit_id()),
+            "opening a file must focus the editor"
+        );
+
+        // `i` enters insert (and its own keystroke drops that frame's text, by design).
+        ctx.pump(&mut app, typed_char('i'));
+        assert_eq!(app.input_mode, InputMode::Insert);
+        ctx.pump(&mut app, type_text("written"));
+        assert!(
+            app.buffer.text().contains("written"),
+            "insert-mode typing must land: {:?}",
+            app.buffer.text()
+        );
+
+        // Escape leaves insert. The same keydown would normally drop widget focus
+        // outright (egui 0.30 clears it in `begin_pass`; Escape is not in the editor
+        // filter); the editor re-claims it. Without the claim, typing after this point
+        // went nowhere even once the user pressed `i` again -- the reported symptom.
+        ctx.pump(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                modifiers: egui::Modifiers::NONE,
+                pressed: true,
+                repeat: false,
+            }],
+        );
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert_eq!(
+            ctx.ctx.memory(|m| m.focused()),
+            Some(OcelotApp::editor_text_edit_id()),
+            "Escape must strand the editor's keyboard focus"
+        );
+        ctx.pump(&mut app, type_text("NOMORE"));
+        assert!(
+            !app.buffer.text().contains("NOMORE"),
+            "normal-mode keys must not enter text"
+        );
+
+        // The way back is VIM's own: `i` reclaims and it types immediately.
+        ctx.pump(&mut app, typed_char('i'));
+        ctx.pump(&mut app, type_text("again"));
+        assert!(
+            app.buffer.text().contains("again"),
+            "'i' must restore typing after an Escape, not strand it app-wide: {:?}",
+            app.buffer.text()
+        );
+    }
+
+    /// Full round trip on the user's terms: create a file through the Explorer prompt,
+    /// write one thousand lines into the editor through real text events, persist it,
+    /// close the tab, reopen — and demand every single line back. `Ctrl+S` opens a
+    /// native Save-As picker which cannot exist headless, so the persistence step mirrors
+    /// `save_current_file`'s write exactly (tab buffer ⇒ disk). Everything around it is
+    /// the real pipeline: handle_event, focus bookkeeping, write-back, tab bookkeeping.
+    #[test]
+    fn e2e_new_file_thousand_lines_close_reopen_roundtrip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut app = OcelotApp::new(&egui::Context::default());
+        app.workspace_root = Some(dir.path().to_path_buf());
+        app.tree_panel.open(dir.path());
+        let ctx = HeadlessContext::new();
+        let enter_frame = || {
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: Some(egui::Key::Enter),
+                modifiers: egui::Modifiers::NONE,
+                pressed: true,
+                repeat: false,
+            }]
+        };
+
+        // -- Create "big.txt" through the inline name box. --
+        app.new_entry = Some(NewEntry::File);
+        app.new_entry_name.clear();
+        app.new_entry_fresh = true;
+        ctx.pump(&mut app, vec![]); // birth frame
+        ctx.pump(&mut app, type_text("big.txt"));
+        ctx.pump(&mut app, enter_frame());
+        assert_eq!(app.new_entry, None, "the box retires after commit");
+        let file = dir.path().join("big.txt");
+        assert!(file.is_file(), "creation must reach disk");
+        assert_eq!(app.open_files.len(), 1);
+        assert_eq!(app.file_path.as_deref(), Some(file.as_path()));
+
+        // -- Write 1000 distinct lines into the editor (one frame, like a paste). --
+        let mut payload = String::new();
+        for i in 1..=1000 {
+            payload.push_str(&format!("line {i:04}: the quick brown fox\n"));
+        }
+        ctx.pump(&mut app, vec![egui::Event::Text(payload.clone())]);
+        assert_eq!(
+            app.open_files[0].1.text(),
+            payload,
+            "all 1000 lines must land in the tab buffer"
+        );
+        assert_eq!(
+            app.buffer.text(),
+            payload,
+            "and mirror into the active buffer"
+        );
+        // Rope counts the empty line after the last '\n': 1000 content lines + 1.
+        assert_eq!(app.buffer.len_lines(), 1001);
+
+        // -- Persist: exactly the write path save_current_file performs for a tab. --
+        std::fs::write(&file, app.open_files[0].1.text()).expect("write");
+
+        // -- Close the tab the way tab-close does. --
+        app.open_files.remove(0);
+        app.panes[app.active_pane].tab_index = 0;
+        app.file_path = None;
+        app.buffer = Buffer::new("");
+        assert!(app.open_files.is_empty());
+
+        // -- Reopen: every line must come back identical. --
+        app.load_file(&file);
+        assert_eq!(app.open_files.len(), 1);
+        let reread = app.open_files[0].1.text();
+        assert_eq!(reread, payload, "reopened file must be byte-identical");
+        for i in 1..=1000 {
+            let want = format!("line {i:04}: the quick brown fox");
+            assert!(reread.contains(&want), "missing line {i} after reopen");
+        }
+
+        // -- And the window must actually render it: first and last line painted. --
+        ctx.pump(&mut app, vec![]);
+        let painted = painted_text(&mut app, &ctx, 1280.0, 720.0).join("\n");
+        assert!(
+            painted.contains("line 0001") && painted.contains("line 1000"),
+            "the 1000-line document must paint; editor may have scrolled/clipped sections"
         );
     }
 }

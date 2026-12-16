@@ -132,6 +132,32 @@ impl HeadlessContext {
         });
     }
 
+    /// Run one frame through the *same* event pipeline the real shells use: every event
+    /// visits [`OcelotApp::handle_event`] first, then egui digests the identical events.
+    ///
+    /// `run` skips the `handle_event` pass, so nothing the keymap does to input — the
+    /// text-event suppression in particular — was ever exercised by the green test suite.
+    /// That gap is how "cannot type anywhere" reached a release.
+    pub fn pump(&self, app: &mut OcelotApp, events: Vec<egui::Event>) -> egui::FullOutput {
+        for event in &events {
+            app.handle_event(event);
+        }
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            focused: true,
+            events,
+            ..Default::default()
+        };
+        self.ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.ui(ui);
+            });
+        })
+    }
+
     /// Run one update pass and hand the full egui output to `inspect`.
     ///
     /// Lets tests assert on what the UI actually painted (text, shapes) rather than only on

@@ -414,22 +414,8 @@ impl Keymap {
             }
         }
         if let Some(ref when) = binding.when {
-            match mode {
-                InputMode::Normal => {
-                    if when.contains("vimMode == insert") || when.contains("vimMode == visual") {
-                        return false;
-                    }
-                }
-                InputMode::Insert => {
-                    if when.contains("vimMode == normal") || when.contains("vimMode == visual") {
-                        return false;
-                    }
-                }
-                InputMode::Visual => {
-                    if when.contains("vimMode == insert") || when.contains("vimMode == normal") {
-                        return false;
-                    }
-                }
+            if !mode_satisfies(when, mode) {
+                return false;
             }
         }
         true
@@ -438,6 +424,35 @@ impl Keymap {
     pub fn reset(&mut self) {
         self.pending.clear();
     }
+}
+
+/// Evaluate a `when` clause against the current input mode.
+///
+/// The shipped grammar is exactly two shapes, both keyed on `vimMode`:
+/// `vimMode == normal` and `vimMode != normal` (the escape binding). Anything
+/// unrecognized imposes no constraint, matching how the previous
+/// `contains`-based check behaved for text it did not know.
+///
+/// The `!=` shape is what the old string matching could not see: it contains no
+/// `== X` token for any mode, so it matched in every mode. The VIM keymap's
+/// escape-to-normal binding fired inside Insert mode as well, and since any key
+/// outside Insert suppresses text events app-wide, one Escape with the VIM
+/// keymap selected muted every text field — editor, inline rename, palette —
+/// until restart. That is the "cannot type anywhere" report.
+fn mode_satisfies(when: &str, mode: InputMode) -> bool {
+    let name = match mode {
+        InputMode::Normal => "normal",
+        InputMode::Insert => "insert",
+        InputMode::Visual => "visual",
+    };
+    let clause = when.trim();
+    if let Some(rest) = clause.strip_prefix("vimMode ==") {
+        return rest.trim() == name;
+    }
+    if let Some(rest) = clause.strip_prefix("vimMode !=") {
+        return rest.trim() != name;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -530,6 +545,41 @@ mod tests {
         km.reset();
         let action = km.handle_key(KeyChord::plain('i'), InputMode::Insert);
         assert!(action.is_none());
+    }
+
+    /// The escape binding's clause is `vimMode != normal`. The old `contains("== X")`
+    /// matcher understood only equality, so this binding matched in EVERY mode: one
+    /// Escape while in Insert mode flipped the app to Normal, and from then on every
+    /// keypress suppressed the frame's text events — typing died app-wide.
+    #[test]
+    fn escape_only_leaves_insert_and_stops_matching_inside_normal() {
+        let mut km = Keymap::new();
+        km.load(VimKeymap::new().bindings);
+        let escape = KeyChord::key(KeyCode::Escape);
+        let from_insert = km.handle_key(escape.clone(), InputMode::Insert);
+        assert_eq!(from_insert, Some(&Action::SetMode(InputMode::Normal)));
+        km.reset();
+        let from_visual = km.handle_key(escape.clone(), InputMode::Visual);
+        assert_eq!(from_visual, Some(&Action::SetMode(InputMode::Normal)));
+        km.reset();
+        let from_normal = km.handle_key(escape, InputMode::Normal);
+        assert!(
+            from_normal.is_none(),
+            "already normal: != normal must not match"
+        );
+    }
+
+    #[test]
+    fn when_clauses_parse_both_comparisons() {
+        assert!(mode_satisfies("vimMode == insert", InputMode::Insert));
+        assert!(!mode_satisfies("vimMode == insert", InputMode::Normal));
+        assert!(mode_satisfies("vimMode != normal", InputMode::Insert));
+        assert!(mode_satisfies("vimMode != normal", InputMode::Visual));
+        assert!(!mode_satisfies("vimMode != normal", InputMode::Normal));
+        assert!(
+            mode_satisfies("editorHasSelection", InputMode::Insert),
+            "an unknown clause must not gate the binding"
+        );
     }
 
     #[test]
