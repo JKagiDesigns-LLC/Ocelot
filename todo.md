@@ -665,3 +665,33 @@ puts the editor on a virtual display, x11vnc shares it, and the noVNC
 proxy serves the browser page on 6080 -- checked with the editor as the
 container's init process and the page returning 200 through the mapped
 port.
+
+## Status 2026-12-15 (late night)
+
+- "Only the first line shows when I open a file" found and fixed: the
+  buffer and the editor were always whole. The fold-gutter strip (one
+  toggle button per foldable region) and the code-lens strip were
+  uncapped `horizontal_wrapped` rows sitting above the editor in the
+  pane's vertical column, so a file with hundreds of regions (this repo's
+  own app.rs has 1100+) wrapped the strip across the entire pane and left
+  the editor a sliver of a line. Both strips are now capped at three
+  lines in a vertical scroll area -- the same cap the tab strip got when
+  it had the same failure mode -- and a headless e2e test opens an
+  800-region file and asserts the editor still paints the last line.
+- Type hierarchy shipped, the last of the LSP hierarchy family: the
+  worker already carried `prepareTypeHierarchy` + supertype/subtype
+  request arms; the GUI side is new -- `typeHierarchy.show` in the
+  command palette, a window shaped like the call hierarchy (root,
+  supertypes up, subtypes down, rows jump to their declaration), and
+  result handling for the three methods. The parse tolerates a single
+  item or an array, per the spec's `TypeHierarchyItem | null`.
+- Both hier turned out to be gated off at the capability table:
+  `ServerCapabilities::supports` did not know
+  `callHierarchyProvider` or `typeHierarchyProvider`, so the server
+  manager rejected every hierarchy request as unsupported before it
+  reached the wire. Both providers are in the table now (with a test),
+  which also repairs the committed call-hierarchy feature.
+- Deleted the stray zero-byte `EOF` at the repo root that rode along in
+  the snippets commit.
+- Feature queue is down to interactive git-graph lanes and user-defined
+  snippets.
